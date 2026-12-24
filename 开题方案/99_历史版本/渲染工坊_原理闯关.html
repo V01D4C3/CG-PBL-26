@@ -1,0 +1,1517 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>渲染工坊 · 开题原理闯关</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #081511;
+  --bg-2: #0b1b15;
+  --surface: #10231d;
+  --surface-2: #152d25;
+  --line: #274238;
+  --line-strong: #3a5b4c;
+  --ink: #f1ead9;
+  --muted: #9eb2a5;
+  --faint: #789083;
+  --gold: #e0aa4d;
+  --gold-hi: #f6d48b;
+  --gold-soft: #352811;
+  --mint: #65c7a7;
+  --mint-soft: #12352a;
+  --red: #db6f55;
+  --red-soft: #3c201a;
+  --blue: #7fb3cf;
+  --blue-soft: #16313c;
+  --radius: 20px;
+  --font-ui: "Avenir Next", "Hiragino Sans GB", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-mono: "SFMono-Regular", Menlo, Consolas, monospace;
+  --shadow: 0 18px 60px rgba(0, 0, 0, .28);
+}
+* , *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { overflow-x: clip; background: var(--bg); }
+body {
+  margin: 0;
+  min-height: 100vh;
+  overflow-x: clip;
+  color: var(--ink);
+  font-family: var(--font-ui);
+  background:
+    radial-gradient(1000px 580px at 82% -8%, var(--surface-2), transparent 66%),
+    radial-gradient(700px 480px at -10% 76%, var(--surface), transparent 64%),
+    var(--bg);
+}
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  opacity: .12;
+  background-image:
+    linear-gradient(var(--line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--line) 1px, transparent 1px);
+  background-size: 48px 48px;
+  mask-image: linear-gradient(to bottom, black, transparent 78%);
+}
+button, input { font: inherit; }
+button { color: inherit; }
+button:focus-visible, input:focus-visible, summary:focus-visible {
+  outline: 2px solid var(--gold-hi);
+  outline-offset: 3px;
+}
+.topbar {
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg-2) 92%, transparent);
+}
+.topbar-inner {
+  width: min(1240px, calc(100% - 48px));
+  margin: 0 auto;
+  min-height: 70px;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 22px;
+}
+.brand { display: flex; align-items: center; gap: 10px; min-width: max-content; }
+.brand-mark {
+  width: 31px;
+  height: 31px;
+  border: 1px solid var(--gold);
+  border-radius: 9px;
+  background:
+    linear-gradient(135deg, transparent 0 47%, var(--gold) 47% 53%, transparent 53%),
+    linear-gradient(45deg, transparent 0 47%, var(--gold) 47% 53%, transparent 53%);
+  background-size: 15px 15px;
+  background-color: var(--gold-soft);
+}
+.brand-text { display: flex; flex-direction: column; line-height: 1.08; }
+.brand-text b { font-size: 16px; letter-spacing: .01em; }
+.brand-text small { font-size: 11px; color: var(--faint); margin-top: 3px; }
+.steps { display: flex; align-items: center; justify-content: center; gap: 7px; }
+.step {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 8px 12px;
+  font-size: 13px;
+  white-space: nowrap;
+  transition: background-color .18s ease, border-color .18s ease, color .18s ease, transform .18s ease;
+}
+.step:hover:not(:disabled) { border-color: var(--gold); transform: translateY(-1px); }
+.step .step-no { color: var(--faint); font-family: var(--font-mono); font-size: 10px; }
+.step.is-active { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.step.is-active .step-no { color: var(--gold); }
+.step.is-done { color: var(--mint); border-color: color-mix(in srgb, var(--mint) 45%, var(--line)); }
+.step:disabled { opacity: .38; cursor: not-allowed; }
+.hud { display: flex; align-items: center; justify-content: flex-end; gap: 12px; min-width: max-content; }
+.coin {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  background: var(--gold-soft);
+  border: 1px solid var(--gold);
+  border-radius: 999px;
+  padding: 6px 12px 6px 7px;
+}
+.coin-mark {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--gold);
+  color: var(--bg);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 800;
+}
+.coin b { font-family: var(--font-mono); font-size: 17px; line-height: 1; color: var(--gold-hi); }
+.rank { color: var(--muted); font-size: 12px; min-width: 92px; text-align: right; }
+.reset {
+  border: 0;
+  background: transparent;
+  color: var(--faint);
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.reset:hover { color: var(--red); }
+main { width: min(1240px, calc(100% - 48px)); margin: 0 auto; padding: 26px 0 34px; }
+.level-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 28px;
+  margin-bottom: 18px;
+}
+.kicker { color: var(--gold); font-size: 13px; font-weight: 700; }
+h1 {
+  margin: 7px 0 0;
+  max-width: 760px;
+  font-size: clamp(27px, 3.2vw, 40px);
+  line-height: 1.08;
+  letter-spacing: -.025em;
+}
+.level-head > p {
+  max-width: 430px;
+  margin: 0 0 3px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.55;
+  text-align: right;
+}
+.workspace { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(330px, .92fr); gap: 18px; align-items: start; }
+.stage-panel, .mission-panel, .boss-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.stage-panel { padding: 12px; min-width: 0; }
+.stage {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--bg-2);
+}
+.stage svg { display: block; width: 100%; height: auto; }
+#clip-svg text, #shadow-svg text, #mirror-svg text { font-family: var(--font-ui); }
+.controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  padding: 16px 5px 5px;
+}
+.controls.one { grid-template-columns: 1fr; }
+.control { display: flex; flex-direction: column; gap: 7px; }
+.control-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; color: var(--muted); font-size: 13px; }
+.control-head b { color: var(--gold-hi); font-family: var(--font-mono); font-size: 14px; }
+.control input[type="range"] {
+  width: 100%;
+  height: 28px;
+  margin: 0;
+  accent-color: var(--gold);
+  cursor: pointer;
+}
+input[type="range"]::-webkit-slider-runnable-track { height: 6px; border-radius: 999px; background: var(--line-strong); }
+input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 22px; margin-top: -8px; border-radius: 50%; background: var(--gold); border: 3px solid var(--bg); }
+input[type="range"]::-moz-range-track { height: 6px; border-radius: 999px; background: var(--line-strong); }
+input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; border-radius: 50%; background: var(--gold); border: 3px solid var(--bg); }
+.mission-panel { padding: 20px; display: flex; flex-direction: column; gap: 16px; }
+.mission { display: flex; flex-direction: column; gap: 11px; }
+.mission + .mission { border-top: 1px solid var(--line); padding-top: 16px; }
+.mission-top { display: flex; align-items: center; gap: 9px; }
+.task-no { color: var(--gold); font-size: 12px; font-weight: 800; }
+.task-tag { color: var(--faint); font-size: 11px; border: 1px solid var(--line); border-radius: 999px; padding: 3px 8px; }
+.task-reward { margin-left: auto; color: var(--gold-hi); font-family: var(--font-mono); font-size: 11px; white-space: nowrap; }
+.mission h3 { margin: 0; font-size: 20px; line-height: 1.35; letter-spacing: -.01em; }
+.mission p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.55; }
+.readout-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.readout { background: var(--bg-2); border: 1px solid var(--line); border-radius: 11px; padding: 9px 11px; color: var(--muted); font-size: 12px; }
+.readout b { display: block; margin-top: 4px; color: var(--ink); font-family: var(--font-mono); font-size: 15px; font-weight: 600; }
+.options { display: grid; gap: 8px; }
+.option {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg-2);
+  color: var(--ink);
+  padding: 11px 13px;
+  text-align: left;
+  font-size: 14px;
+  transition: border-color .18s ease, background-color .18s ease, transform .18s ease;
+}
+.option:hover:not(:disabled) { border-color: var(--gold); transform: translateX(2px); }
+.option .option-key { color: var(--faint); font-family: var(--font-mono); font-size: 12px; }
+.option.is-correct { border-color: var(--mint); background: var(--mint-soft); color: var(--mint); }
+.option.is-wrong { border-color: var(--red); background: var(--red-soft); color: var(--red); }
+.option:disabled { cursor: default; opacity: 1; }
+.feedback { min-height: 20px; color: var(--muted); font-size: 13px; line-height: 1.45; }
+.feedback.ok { color: var(--mint); }
+.feedback.bad { color: var(--red); }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--bg-2);
+  color: var(--muted);
+  padding: 9px 12px;
+  font-size: 13px;
+  text-align: left;
+  transition: border-color .18s ease, background-color .18s ease, color .18s ease, transform .18s ease;
+}
+.chip:hover:not(:disabled) { border-color: var(--gold); transform: translateY(-1px); }
+.chip.is-selected { border-color: var(--gold); background: var(--gold-soft); color: var(--gold-hi); }
+.chip:disabled { cursor: default; opacity: .82; }
+.btn {
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  padding: 10px 18px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 700;
+  transition: transform .18s ease, background-color .18s ease, border-color .18s ease, color .18s ease;
+}
+.btn:hover:not(:disabled) { transform: translateY(-1px); border-color: var(--gold); }
+.btn.primary { background: var(--gold); border-color: var(--gold); color: var(--bg); }
+.btn.primary:hover:not(:disabled) { background: var(--gold-hi); border-color: var(--gold-hi); }
+.btn:disabled { opacity: .6; cursor: default; }
+.btn-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.depth-panel { display: flex; flex-direction: column; gap: 8px; }
+.depth-row { display: grid; grid-template-columns: 46px minmax(0, 1fr) 58px; align-items: center; gap: 9px; color: var(--muted); font-family: var(--font-mono); font-size: 12px; }
+.depth-row b { color: var(--ink); text-align: right; font-weight: 600; }
+.meter { height: 8px; overflow: hidden; border-radius: 999px; background: var(--line); }
+.meter i { display: block; width: 100%; height: 100%; border-radius: 999px; background: var(--gold); transform-origin: left center; transition: transform .25s ease; }
+.meter i.is-map { background: var(--blue); }
+.verdict { border-radius: 11px; border: 1px solid var(--line); background: var(--bg-2); padding: 10px 11px; color: var(--muted); font-size: 12px; line-height: 1.45; }
+.verdict b { color: var(--ink); font-family: var(--font-mono); }
+.verdict.is-shaded { border-color: color-mix(in srgb, var(--red) 60%, var(--line)); }
+.verdict.is-lit { border-color: color-mix(in srgb, var(--mint) 55%, var(--line)); }
+.principle { border-top: 1px solid var(--line); padding-top: 13px; }
+.principle summary { cursor: pointer; color: var(--faint); font-size: 12px; }
+.principle p { color: var(--muted); font-size: 13px; line-height: 1.65; margin: 9px 0 0; }
+.principle code { color: var(--gold-hi); font-family: var(--font-mono); font-size: 12px; white-space: nowrap; }
+.mirror-view {
+  position: absolute;
+  top: 16px;
+  left: 63%;
+  width: 136px;
+  padding: 11px 12px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--surface) 93%, transparent);
+  text-align: center;
+  pointer-events: none;
+}
+.mirror-cap { display: block; color: var(--faint); font-size: 10px; letter-spacing: .02em; }
+.mirror-shape {
+  display: block;
+  width: 46px;
+  height: 68px;
+  margin: 11px auto 9px;
+  border: 3px solid var(--gold);
+  border-radius: 4px;
+  background: var(--gold-soft);
+  transition: border-radius .25s ease, background-color .25s ease;
+}
+.mirror-shape.is-ring { width: 54px; height: 40px; border-radius: 50%; background: transparent; box-shadow: inset 0 0 0 5px var(--gold-soft); }
+.mirror-view b { color: var(--ink); font-size: 12px; font-weight: 700; }
+.boss-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+.boss-card { padding: 20px; display: flex; flex-direction: column; gap: 12px; }
+.boss-card > div:first-child { display: flex; align-items: center; gap: 8px; }
+.boss-card h2 { font-size: 19px; line-height: 1.35; margin: 0; }
+.boss-card .task-no { display: block; }
+.boss-card .feedback { min-height: 20px; }
+.footnote { margin: 20px 0 0; color: var(--faint); font-size: 11px; line-height: 1.5; }
+.footnote a { color: var(--gold); text-underline-offset: 3px; }
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  backdrop-filter: blur(8px);
+}
+.win-card {
+  width: min(480px, 100%);
+  padding: 28px 28px 24px;
+  border: 1px solid var(--gold);
+  border-radius: 24px;
+  background: var(--surface);
+  text-align: center;
+  box-shadow: var(--shadow);
+}
+.win-badge {
+  width: 58px;
+  height: 58px;
+  margin: 0 auto 15px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--gold);
+  color: var(--bg);
+  font-size: 30px;
+  font-weight: 800;
+  line-height: 1;
+}
+.win-kicker { margin: 0; color: var(--gold); font-size: 12px; font-weight: 800; }
+.win-card h2 { margin: 8px 0 8px; font-size: 28px; line-height: 1.15; }
+.win-card p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.55; }
+.win-score { display: inline-flex; align-items: center; gap: 8px; margin: 18px 0 20px; color: var(--gold-hi); font-family: var(--font-mono); }
+.win-score b { font-size: 24px; }
+.win-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.toast {
+  position: fixed;
+  z-index: 130;
+  left: 50%;
+  bottom: 28px;
+  max-width: min(420px, calc(100vw - 32px));
+  border: 1px solid var(--gold);
+  border-radius: 999px;
+  padding: 10px 18px;
+  background: var(--gold-soft);
+  color: var(--gold-hi);
+  font-size: 13px;
+  font-weight: 700;
+  text-align: center;
+  opacity: 0;
+  transform: translate(-50%, 10px);
+  pointer-events: none;
+  transition: opacity .18s ease, transform .18s ease;
+}
+.toast.is-show { opacity: 1; transform: translate(-50%, 0); }
+.confetti-piece {
+  position: fixed;
+  z-index: 150;
+  top: var(--y);
+  left: var(--x);
+  width: 8px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--c);
+  pointer-events: none;
+  animation: confetti var(--dur) cubic-bezier(.2, .75, .2, 1) forwards;
+}
+.coin-pop {
+  position: fixed;
+  z-index: 140;
+  top: 88px;
+  right: 38px;
+  pointer-events: none;
+  color: var(--gold-hi);
+  font-family: var(--font-mono);
+  font-size: 20px;
+  font-weight: 800;
+  text-shadow: 0 2px 14px color-mix(in srgb, var(--gold) 45%, transparent);
+  animation: coinPop .85s cubic-bezier(.2, .8, .2, 1) forwards;
+}
+@keyframes confetti {
+  0% { opacity: 1; transform: translate(0, 0) rotate(0deg) scale(.65); }
+  100% { opacity: 0; transform: translate(var(--dx), var(--dy)) rotate(var(--rot)) scale(1); }
+}
+@keyframes coinPop {
+  0% { opacity: 0; transform: translateY(10px) scale(.85); }
+  20% { opacity: 1; transform: translateY(0) scale(1.05); }
+  100% { opacity: 0; transform: translateY(-46px) scale(.98); }
+}
+@keyframes coinBump {
+  0% { transform: scale(1); }
+  45% { transform: scale(1.3); color: var(--gold); }
+  100% { transform: scale(1); }
+}
+#coin-count.is-bumping { display: inline-block; animation: coinBump .35s ease; }
+@keyframes wrongNudge {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-4px); }
+  75% { transform: translateX(4px); }
+}
+.is-nudging { animation: wrongNudge .22s ease; }
+@media (max-width: 1020px) {
+  .topbar-inner { grid-template-columns: 1fr auto; padding: 12px 0; row-gap: 10px; }
+  .steps { grid-column: 1 / -1; grid-row: 2; justify-content: flex-start; overflow-x: auto; padding-bottom: 2px; }
+  .workspace { grid-template-columns: 1fr; }
+  .level-head { align-items: flex-start; flex-direction: column; gap: 10px; }
+  .level-head > p { text-align: left; max-width: 620px; }
+  .boss-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 620px) {
+  .topbar-inner, main { width: min(100% - 28px, 1240px); }
+  .hud { gap: 8px; }
+  .rank { display: none; }
+  .controls { grid-template-columns: 1fr; }
+  .mission-panel { padding: 16px; }
+  .mirror-view { width: 112px; padding: 8px; left: auto; right: 10px; }
+  .mirror-shape { transform: scale(.82); margin: 8px auto 4px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; transition-duration: .01ms !important; }
+}
+/* state-driven diagram colors */
+#shadow-q .q-core, #shadow-q .q-ring, #shadow-q .q-halo { transition: fill .25s ease, stroke .25s ease, opacity .25s ease; }
+#shadow-q.lit .q-core { fill: var(--gold); }
+#shadow-q.lit .q-ring { stroke: var(--gold); }
+#shadow-q.lit .q-halo { opacity: .34; }
+#shadow-ray.is-blocked { stroke: var(--red); }
+#mirror-torus circle { transition: stroke .25s ease; }
+#mirror-torus.is-hit circle { stroke: var(--gold-hi); }
+#mirror-o { transition: fill .25s ease, stroke .25s ease; }
+#mirror-o.is-hit { fill: var(--gold-soft); stroke: var(--gold); }
+
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand" aria-label="渲染工坊，开题原理闯关">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span class="brand-text"><b>渲染工坊</b><small>开题原理闯关</small></span>
+    </div>
+    <nav class="steps" aria-label="关卡导航">
+      <button class="step" data-go="clip" type="button"><span class="step-no">01</span><span>裁剪台</span></button>
+      <button class="step" data-go="shadow" type="button"><span class="step-no">02</span><span>阴影舱</span></button>
+      <button class="step" data-go="mirror" type="button"><span class="step-no">03</span><span>镜面室</span></button>
+      <button class="step" data-go="boss" type="button"><span class="step-no">04</span><span>综合验收</span></button>
+    </nav>
+    <div class="hud">
+      <div class="coin" title="答对任务获得渲染币"><span class="coin-mark" aria-hidden="true">R</span><b id="coin-count">0</b></div>
+      <span class="rank" id="rank-label">LV 1 · 见习</span>
+      <button class="reset" id="reset-btn" type="button">重置</button>
+    </div>
+  </div>
+</header>
+
+<main>
+  <section class="level" id="level-clip" data-level="clip">
+    <div class="level-head">
+      <div>
+        <span class="kicker">01 / 裁剪台</span>
+        <h1>把裁剪点，推到目标位置</h1>
+      </div>
+      <p>一条棋盘格边跨过近平面。C 和 UV_C 都跟着 t 走，t 就是 C 在 A→B 上的比例。</p>
+    </div>
+    <div class="workspace">
+      <div class="stage-panel">
+        <div class="stage">
+          <svg id="clip-svg" viewBox="0 0 800 520" role="img" aria-label="棋盘格面上的一条边跨过近平面的示意">
+            <defs>
+              <pattern id="clip-check-pattern" width="34" height="34" patternUnits="userSpaceOnUse">
+                <rect width="34" height="34" fill="#20372d"></rect>
+                <rect width="17" height="17" fill="#8fa79a"></rect>
+                <rect x="17" y="17" width="17" height="17" fill="#8fa79a"></rect>
+              </pattern>
+            </defs>
+            <rect width="800" height="520" fill="#0a1a14"></rect>
+            <g stroke="#1c352b" stroke-width="1">
+              <path d="M0 90H800M0 160H800M0 230H800M0 300H800M0 370H800M0 440H800"></path>
+              <path d="M110 0V520M220 0V520M330 0V520M440 0V520M550 0V520M660 0V520M770 0V520"></path>
+            </g>
+            <text x="36" y="44" fill="#9eb2a5" font-size="15">近平面把棋盘格切开</text>
+            <rect id="clip-check-outside" x="80" y="263" width="620" height="68" fill="url(#clip-check-pattern)" opacity=".22"></rect>
+            <rect id="clip-check-inside" x="80" y="263" width="620" height="68" fill="url(#clip-check-pattern)"></rect>
+            <rect x="80" y="263" width="620" height="68" fill="none" stroke="#3a5b4c" stroke-width="2"></rect>
+            <line x1="80" y1="297" x2="700" y2="297" stroke="#e0aa4d" stroke-width="2.5"></line>
+            <line x1="493.33" y1="238" x2="493.33" y2="327" stroke="#f6d48b" stroke-width="2" stroke-dasharray="3 6" opacity=".9"></line>
+            <text x="493.33" y="228" fill="#f6d48b" font-size="12" text-anchor="middle">目标 C</text>
+            <rect id="clip-plane-band" x="520" y="168" width="20" height="242" rx="10" fill="#7fb3cf" opacity=".13"></rect>
+            <line id="clip-plane-line" x1="530" y1="152" x2="530" y2="430" stroke="#7fb3cf" stroke-width="2" stroke-dasharray="5 7"></line>
+            <text id="clip-plane-label" x="530" y="136" fill="#7fb3cf" font-size="14" text-anchor="middle">近平面</text>
+            <circle id="clip-node-a" cx="80" cy="297" r="7" fill="#e0aa4d"></circle>
+            <circle id="clip-node-b" cx="700" cy="297" r="7" fill="#e0aa4d"></circle>
+            <circle id="clip-node-c" cx="530" cy="297" r="8" fill="#0a1a14" stroke="#f6d48b" stroke-width="3"></circle>
+            <text x="80" y="354" fill="#f1ead9" font-size="16" text-anchor="middle">A</text>
+            <text x="80" y="378" fill="#9eb2a5" font-size="13" text-anchor="middle">UV (0.2, 0.4)</text>
+            <text x="700" y="354" fill="#f1ead9" font-size="16" text-anchor="middle">B</text>
+            <text x="700" y="378" fill="#9eb2a5" font-size="13" text-anchor="middle">UV (0.8, 1.0)</text>
+            <text id="clip-c-label" x="530" y="340" fill="#f6d48b" font-size="16" text-anchor="middle">C</text>
+            <text id="clip-t-stage" x="530" y="458" fill="#9eb2a5" font-size="13" text-anchor="middle">t = 0.667</text>
+            <text x="390" y="492" fill="#6f847b" font-size="12" text-anchor="middle">教学示意 · 非真实三维透视</text>
+          </svg>
+        </div>
+        <div class="controls">
+          <label class="control" for="clip-da">
+            <span class="control-head"><span>dA · A 在内侧</span><b id="clip-da-val">2.4</b></span>
+            <input id="clip-da" type="range" min="0.5" max="4" step="0.1" value="2.4" aria-label="A 到近平面的有符号距离 dA">
+          </label>
+          <label class="control" for="clip-db">
+            <span class="control-head"><span>dB · B 在外侧</span><b id="clip-db-val">-1.8</b></span>
+            <input id="clip-db" type="range" min="-4" max="-0.5" step="0.1" value="-1.8" aria-label="B 到近平面的有符号距离 dB">
+          </label>
+        </div>
+      </div>
+      <aside class="mission-panel">
+        <div class="mission" id="clip-task1">
+          <div class="mission-top"><span class="task-no">任务 1</span><span class="task-tag">动手</span></div>
+          <h3>让 C 点的 UV 变成 (0.60, 0.80)</h3>
+          <p>拖两个滑块。先看 t 怎么变，再看 UV 怎么跟着 t 走。</p>
+          <div class="readout-grid">
+            <div class="readout">t <b id="clip-t">0.571</b></div>
+            <div class="readout">UV_C <b id="clip-uv">(0.54, 0.74)</b></div>
+          </div>
+          <p class="feedback" id="clip-feedback"></p>
+        </div>
+        <div class="mission" id="clip-task2" hidden>
+          <div class="mission-top"><span class="task-no">任务 2</span><span class="task-tag">预测</span></div>
+          <h3>dA 从 2 翻倍到 4，dB = −1 不变，t 变成多少？</h3>
+          <div class="options" id="clip-options">
+            <button class="option" type="button" data-clip-choice="1/2"><span>1/2</span><span class="option-key">t</span></button>
+            <button class="option" type="button" data-clip-choice="2/3"><span>2/3</span><span class="option-key">t</span></button>
+            <button class="option" type="button" data-clip-choice="4/5"><span>4/5</span><span class="option-key">t</span></button>
+          </div>
+          <p class="feedback" id="clip-quiz-feedback"></p>
+        </div>
+        <details class="principle">
+          <summary>公式卡</summary>
+          <p><code>t = dA / (dA − dB)</code><br><code>UV_C = UV_A + t(UV_B − UV_A)</code><br>同一个 t 同时插值位置、法向、UV。到屏幕后，UV 还要按 <code>q = 1/w</code> 做透视修正，否则纹理会歪。</p>
+        </details>
+      </aside>
+    </div>
+  </section>
+
+  <section class="level" id="level-shadow" data-level="shadow" hidden>
+    <div class="level-head">
+      <div>
+        <span class="kicker">02 / 阴影舱</span>
+        <h1>把 Q 从阴影里救出来</h1>
+      </div>
+      <p>固定相机、灯和 Q，只移动隔板 O。判断用的是光源空间深度，不是相机深度。</p>
+    </div>
+    <div class="workspace">
+      <div class="stage-panel">
+        <div class="stage">
+          <svg id="shadow-svg" viewBox="0 0 800 520" role="img" aria-label="灯、接收点 Q 和可移动隔板的俯视示意">
+            <rect width="800" height="520" fill="#0a1a14"></rect>
+            <g stroke="#1c352b" stroke-width="1">
+              <path d="M0 86H800M0 172H800M0 258H800M0 344H800M0 430H800"></path>
+              <path d="M128 0V520M256 0V520M384 0V520M512 0V520M640 0V520M768 0V520"></path>
+            </g>
+            <text x="36" y="44" fill="#9eb2a5" font-size="15">移动隔板，改变 Q 能不能收到光</text>
+            <line id="shadow-cam-line" x1="96" y1="438" x2="260" y2="420" stroke="#7fb3cf" stroke-width="2" stroke-dasharray="5 7" opacity=".85"></line>
+            <line x1="300" y1="300" x2="600" y2="300" stroke="#3a5b4c" stroke-width="2" stroke-dasharray="3 7" opacity=".9"></line>
+            <text x="565" y="336" fill="#6f847b" font-size="12" text-anchor="middle">隔板轨道</text>
+            <g id="shadow-camera">
+              <rect x="58" y="424" width="38" height="28" rx="6" fill="#0a1a14" stroke="#7fb3cf" stroke-width="2"></rect>
+              <circle cx="77" cy="438" r="9" fill="#0a1a14" stroke="#7fb3cf" stroke-width="2"></circle>
+              <path d="M96 438H118" stroke="#7fb3cf" stroke-width="2"></path>
+            </g>
+            <text x="58" y="488" fill="#7fb3cf" font-size="13">P2</text>
+            <g id="shadow-light" transform="translate(640 80)">
+              <circle r="12" fill="#e0aa4d"></circle>
+              <circle r="25" fill="#e0aa4d" opacity=".16"></circle>
+              <g stroke="#e0aa4d" stroke-width="4" stroke-linecap="round">
+                <path d="M0-24V-37M24 0H37M0 24V37M-24 0H-37M17-17L26-26M17 17L26 26M-17 17L-26 26M-17-17L-26-26"></path>
+              </g>
+            </g>
+            <text x="640" y="142" fill="#f6d48b" font-size="16" text-anchor="middle">L</text>
+            <line id="shadow-ray" x1="640" y1="80" x2="260" y2="420" stroke="#e0aa4d" stroke-width="3" stroke-linecap="round"></line>
+            <rect id="shadow-o" x="386" y="250" width="16" height="100" rx="3" fill="#352811" stroke="#e0aa4d" stroke-width="2.5"></rect>
+            <text id="shadow-o-label" x="394" y="232" fill="#f6d48b" font-size="16" text-anchor="middle">O</text>
+            <g id="shadow-q">
+              <circle class="q-halo" cx="260" cy="420" r="38" fill="#e0aa4d" opacity=".14"></circle>
+              <circle class="q-core" cx="260" cy="420" r="18" fill="#8fa79a"></circle>
+              <circle class="q-ring" cx="260" cy="420" r="22" fill="none" stroke="#9eb2a5" stroke-width="2"></circle>
+            </g>
+            <text x="260" y="472" fill="#f1ead9" font-size="14" text-anchor="middle">Q · 对相机可见</text>
+            <text x="390" y="492" fill="#6f847b" font-size="12" text-anchor="middle">教学示意 · 深度值用 6 / 4 作对照</text>
+          </svg>
+        </div>
+        <div class="controls one">
+          <label class="control" for="shadow-x">
+            <span class="control-head"><span>隔板位置</span><b id="shadow-x-val">偏左 47%</b></span>
+            <input id="shadow-x" type="range" min="300" max="600" step="2" value="394" aria-label="可移动隔板 O 的位置">
+          </label>
+        </div>
+      </div>
+      <aside class="mission-panel">
+        <div class="mission" id="shadow-task1">
+          <div class="mission-top"><span class="task-no">任务 1</span><span class="task-tag">动手</span></div>
+          <h3>把隔板移开，让光到达 Q</h3>
+          <p>当隔板 O 挡在 L→Q 连线上，Q 就在阴影里。看深度条：判断只用 dQ 和 dMap。</p>
+          <div class="depth-panel">
+            <div class="depth-row"><span>dQ</span><div class="meter"><i id="shadow-dq-bar"></i></div><b id="shadow-dq-val">6.0</b></div>
+            <div class="depth-row"><span>dMap</span><div class="meter"><i id="shadow-dmap-bar" class="is-map"></i></div><b id="shadow-dmap-val">4.0</b></div>
+          </div>
+          <div class="verdict" id="shadow-verdict"></div>
+          <p class="feedback" id="shadow-feedback"></p>
+        </div>
+        <div class="mission" id="shadow-task2" hidden>
+          <div class="mission-top"><span class="task-no">任务 2</span><span class="task-tag">选择</span></div>
+          <h3>判定 Q 的阴影，必须比较哪两个量？</h3>
+          <p>选两个，然后按“验证”。</p>
+          <div class="chips" id="shadow-chips">
+            <button class="chip" type="button" data-shadow-chip="dq">dQ · Q 的光源深度</button>
+            <button class="chip" type="button" data-shadow-chip="dmap">dMap · 阴影图深度</button>
+            <button class="chip" type="button" data-shadow-chip="dcam">dCam · 相机深度</button>
+            <button class="chip" type="button" data-shadow-chip="uv">UV · 纹理采样</button>
+          </div>
+          <div class="btn-row"><button class="btn primary" id="shadow-verify" type="button">验证</button></div>
+          <p class="feedback" id="shadow-quiz-feedback"></p>
+        </div>
+        <details class="principle">
+          <summary>公式卡</summary>
+          <p>从灯看场景，记录每个方向最近深度 dMap；从相机看 Q，把 Q 变到灯空间得到 dQ。<br><code>dQ &gt; dMap + bias</code> → Q 被挡住。相机深度只管相机是否看见 Q。</p>
+        </details>
+      </aside>
+    </div>
+  </section>
+
+  <section class="level" id="level-mirror" data-level="mirror" hidden>
+    <div class="level-head">
+      <div>
+        <span class="kicker">03 / 镜面室</span>
+        <h1>让镜子里，出现那个圆环</h1>
+      </div>
+      <p>固定 P3 和镜面点 M，只移动隔板 O。O 先挡住反射线，移开后反射线才会打到 P3 身后的圆环。</p>
+    </div>
+    <div class="workspace">
+      <div class="stage-panel">
+        <div class="stage">
+          <svg id="mirror-svg" viewBox="0 0 800 520" role="img" aria-label="相机 P3、镜面点 M、隔板 O 和视野外圆环的反射示意">
+            <rect width="800" height="520" fill="#0a1a14"></rect>
+            <g stroke="#1c352b" stroke-width="1">
+              <path d="M0 86H800M0 172H800M0 258H800M0 344H800M0 430H800"></path>
+              <path d="M128 0V520M256 0V520M384 0V520M512 0V520M640 0V520M768 0V520"></path>
+            </g>
+            <line x1="680" y1="100" x2="680" y2="478" stroke="#7fb3cf" stroke-width="6" stroke-linecap="round"></line>
+            <line x1="680" y1="100" x2="680" y2="478" stroke="#d9eef7" stroke-width="1.5" opacity=".8"></line>
+            <text x="692" y="100" fill="#7fb3cf" font-size="13">镜面水墙</text>
+            <g id="mirror-torus" transform="translate(70 219)">
+              <circle r="25" fill="none" stroke="#e0aa4d" stroke-width="5"></circle>
+              <circle r="10" fill="none" stroke="#e0aa4d" stroke-width="4"></circle>
+            </g>
+            <text x="70" y="180" fill="#f6d48b" font-size="15" text-anchor="middle">圆环 OBJ-3</text>
+            <text x="70" y="258" fill="#6f847b" font-size="12" text-anchor="middle">P3 直接视野外</text>
+            <g id="mirror-camera" transform="translate(150 370)">
+              <rect x="-30" y="-17" width="42" height="34" rx="7" fill="#0a1a14" stroke="#7fb3cf" stroke-width="2"></rect>
+              <circle cx="0" cy="0" r="10" fill="#0a1a14" stroke="#7fb3cf" stroke-width="2"></circle>
+              <path d="M13 0H34" stroke="#7fb3cf" stroke-width="2"></path>
+            </g>
+            <text x="122" y="418" fill="#7fb3cf" font-size="15">P3</text>
+            <line x1="150" y1="370" x2="680" y2="300" stroke="#7fb3cf" stroke-width="2" stroke-dasharray="5 7" opacity=".9"></line>
+            <text x="390" y="356" fill="#6f847b" font-size="12" text-anchor="middle">P3 → M</text>
+            <line id="mirror-ray" x1="680" y1="300" x2="70" y2="219" stroke="#db6f55" stroke-width="3" stroke-dasharray="6 6" stroke-linecap="round"></line>
+            <text x="462" y="224" fill="#db6f55" font-size="14">R</text>
+            <rect id="mirror-o" x="390" y="235" width="20" height="56" rx="3" fill="#3c201a" stroke="#db6f55" stroke-width="2.5"></rect>
+            <text id="mirror-o-label" x="400" y="315" fill="#db6f55" font-size="15" text-anchor="middle">O</text>
+            <circle cx="680" cy="300" r="7" fill="#f1ead9"></circle>
+            <text x="696" y="286" fill="#f1ead9" font-size="14">M</text>
+            <circle id="mirror-hit-dot" cx="400" cy="263" r="9" fill="#0a1a14" stroke="#f6d48b" stroke-width="3"></circle>
+            <text x="390" y="486" fill="#6f847b" font-size="12" text-anchor="middle">俯视示意 · 数值按简化场景计算</text>
+          </svg>
+          <div class="mirror-view" aria-hidden="true">
+            <span class="mirror-cap">镜面 M 看到</span>
+            <span class="mirror-shape" id="mirror-shape"></span>
+            <b id="mirror-seen">隔板 O</b>
+          </div>
+        </div>
+        <div class="controls one">
+          <label class="control" for="mirror-y">
+            <span class="control-head"><span>隔板位置</span><b id="mirror-y-val">263</b></span>
+            <input id="mirror-y" type="range" min="160" max="380" step="1" value="263" aria-label="隔板 O 的竖直位置">
+          </label>
+        </div>
+      </div>
+      <aside class="mission-panel">
+        <div class="mission" id="mirror-task1">
+          <div class="mission-top"><span class="task-no">任务 1</span><span class="task-tag">动手</span></div>
+          <h3>移开隔板，让圆环出现在镜面 M 中</h3>
+          <p>拖隔板直到反射线越过 O、命中视野外的圆环。直接光不跟着 O 变。</p>
+          <div class="readout-grid">
+            <div class="readout">命中 <b id="mirror-hit-name">隔板 O</b></div>
+            <div class="readout">射线参数 t <b id="mirror-t">2.82</b></div>
+          </div>
+          <p class="feedback" id="mirror-feedback"></p>
+        </div>
+        <div class="mission" id="mirror-task2" hidden>
+          <div class="mission-top"><span class="task-no">任务 2</span><span class="task-tag">选择</span></div>
+          <h3>移开 O 后，哪些量会改变？</h3>
+          <p>选所有会变的量，再按“验证”。反射方向 R 是其中一个选项。</p>
+          <div class="chips" id="mirror-chips">
+            <button class="chip" type="button" data-mirror-chip="r">反射方向 R</button>
+            <button class="chip" type="button" data-mirror-chip="id">最近命中 ID</button>
+            <button class="chip" type="button" data-mirror-chip="t">射线参数 t</button>
+            <button class="chip" type="button" data-mirror-chip="indirect">间接光 RGB</button>
+          </div>
+          <div class="btn-row"><button class="btn primary" id="mirror-verify" type="button">验证</button></div>
+          <p class="feedback" id="mirror-quiz-feedback"></p>
+        </div>
+        <details class="principle">
+          <summary>公式卡</summary>
+          <p>镜面反射：<code>R = D − 2(D·N)N</code>。移开 O 后，R 不变，最近命中从 O 变成圆环，t 变大；只追一次，二次命中点的直接光加回来。</p>
+        </details>
+      </aside>
+    </div>
+  </section>
+
+  <section class="level" id="level-boss" data-level="boss" hidden>
+    <div class="level-head">
+      <div>
+        <span class="kicker">04 / 综合验收</span>
+        <h1>三题通过，再去讲开题</h1>
+      </div>
+      <p>不背长文。只检查你能不能把三个实验的判断条件说对。</p>
+    </div>
+    <div class="boss-grid">
+      <article class="boss-card" data-boss-card="1">
+        <div><span class="task-no">题目 1 · 裁剪</span></div>
+        <h2>dA = 4，dB = −2，t 等于多少？</h2>
+        <div class="options">
+          <button class="option" type="button" data-boss-q="1" data-boss-choice="a"><span>1/2</span><span class="option-key">t</span></button>
+          <button class="option" type="button" data-boss-q="1" data-boss-choice="b"><span>2/3</span><span class="option-key">t</span></button>
+          <button class="option" type="button" data-boss-q="1" data-boss-choice="c"><span>3/4</span><span class="option-key">t</span></button>
+        </div>
+        <p class="feedback" id="boss-feedback-1"></p>
+      </article>
+      <article class="boss-card" data-boss-card="2">
+        <div><span class="task-no">题目 2 · 阴影</span></div>
+        <h2>dQ = 6.0，dMap = 4.0，bias = 0.05。Q 在？</h2>
+        <div class="options">
+          <button class="option" type="button" data-boss-q="2" data-boss-choice="a"><span>阴影里</span><span class="option-key">6 &gt; 4.05</span></button>
+          <button class="option" type="button" data-boss-q="2" data-boss-choice="b"><span>受光</span><span class="option-key">6 &gt; 6.05</span></button>
+        </div>
+        <p class="feedback" id="boss-feedback-2"></p>
+      </article>
+      <article class="boss-card" data-boss-card="3">
+        <div><span class="task-no">题目 3 · 间接光</span></div>
+        <h2>移开 O 后，哪个量不变？</h2>
+        <div class="options">
+          <button class="option" type="button" data-boss-q="3" data-boss-choice="a"><span>反射方向 R</span><span class="option-key">方向</span></button>
+          <button class="option" type="button" data-boss-q="3" data-boss-choice="b"><span>最近命中 ID</span><span class="option-key">命中</span></button>
+          <button class="option" type="button" data-boss-q="3" data-boss-choice="c"><span>射线参数 t</span><span class="option-key">t</span></button>
+          <button class="option" type="button" data-boss-q="3" data-boss-choice="d"><span>间接光 RGB</span><span class="option-key">颜色</span></button>
+        </div>
+        <p class="feedback" id="boss-feedback-3"></p>
+      </article>
+    </div>
+  </section>
+  <p class="footnote">教学示意：图为 2D 简化，数值按真实公式实时计算；实际 PBL 的 3D 管线以代码与日志为准。<br>配套：<a href="迷你三维展厅_开题方案.pdf" target="_blank" rel="noopener">开题方案 PDF</a> · <a href="迷你三维展厅_8分钟讲稿.md" target="_blank" rel="noopener">8 分钟讲稿</a></p>
+</main>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<div class="overlay" id="win" hidden>
+  <div class="win-card" role="dialog" aria-modal="true" aria-labelledby="win-title">
+    <div class="win-badge" aria-hidden="true">✓</div>
+    <p class="win-kicker" id="win-kicker">关卡完成</p>
+    <h2 id="win-title">裁剪台通过</h2>
+    <p id="win-desc"></p>
+    <div class="win-score"><span>渲染币</span><b id="win-coin">0</b></div>
+    <div class="win-actions">
+      <button class="btn primary" id="win-primary" type="button">继续</button>
+      <button class="btn" id="win-close" type="button">留在这关</button>
+    </div>
+  </div>
+</div>
+
+<noscript><p style="padding:24px">这个互动练习需要启用 JavaScript。</p></noscript>
+
+<script>
+(() => {
+  'use strict';
+
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  const fmt = (v, d = 3) => Number(v).toFixed(d);
+
+  const UV_A = [0.2, 0.4];
+  const UV_B = [0.8, 1.0];
+  const GOAL_T = 2 / 3;
+
+  const REWARDS = {
+    clip1: 40, clip2: 40,
+    shadow1: 40, shadow2: 40,
+    mirror1: 40, mirror2: 50,
+    boss1: 20, boss2: 20, boss3: 20
+  };
+  const LEVEL_BONUS = { clip: 40, shadow: 40, mirror: 40, boss: 70 };
+  const LEVEL_MISSIONS = {
+    clip: ['clip1', 'clip2'],
+    shadow: ['shadow1', 'shadow2'],
+    mirror: ['mirror1', 'mirror2'],
+    boss: ['boss1', 'boss2', 'boss3']
+  };
+  const MISSION_LEVEL = {
+    clip1: 'clip', clip2: 'clip',
+    shadow1: 'shadow', shadow2: 'shadow',
+    mirror1: 'mirror', mirror2: 'mirror',
+    boss1: 'boss', boss2: 'boss', boss3: 'boss'
+  };
+  const NEXT_LEVEL = { clip: 'shadow', shadow: 'mirror', mirror: 'boss', boss: null };
+  const LEVEL_TITLE = { clip: '裁剪台', shadow: '阴影舱', mirror: '镜面室', boss: '综合验收' };
+  const LEVEL_DESC = {
+    clip: '你把近平面交点 C 的 t 和 UV_C 关系接上了。',
+    shadow: '你把阴影判定和相机可见性分开了。',
+    mirror: '你接上了镜面反射的那条线。',
+    boss: '三个实验的判断条件都答对了。'
+  };
+  const BOSS_CORRECT = { 1: 'b', 2: 'a', 3: 'a' };
+
+  const state = {
+    coins: 0,
+    active: 'clip',
+    flags: {
+      clip1: false, clip2: false, clipBonus: false,
+      shadow1: false, shadow2: false, shadowBonus: false,
+      mirror1: false, mirror2: false, mirrorBonus: false,
+      boss1: false, boss2: false, boss3: false, bossBonus: false
+    },
+    clip: { dA: 2.4, dB: -1.8 },
+    shadow: { x: 394, selected: new Set() },
+    mirror: { y: 263, selected: new Set() }
+  };
+
+  // ---------- 2D geometry used by the teaching model ----------
+  function reflect2D(d, n) {
+    const dot = d.x * n.x + d.y * n.y;
+    return { x: d.x - 2 * dot * n.x, y: d.y - 2 * dot * n.y };
+  }
+  function dist(a, b) {
+    const dx = b.x - a.x, dy = b.y - a.y;
+    return Math.hypot(dx, dy);
+  }
+  // Liang–Barsky: first entry parameter of segment a->b into axis-aligned rect.
+  function segmentRectEntry(a, b, r) {
+    const dx = b.x - a.x, dy = b.y - a.y;
+    let t0 = 0, t1 = 1;
+    const p = [-dx, dx, -dy, dy];
+    const q = [a.x - r.x, r.x + r.w - a.x, a.y - r.y, r.y + r.h - a.y];
+    for (let i = 0; i < 4; i++) {
+      if (Math.abs(p[i]) < 1e-9) {
+        if (q[i] < 0) return null;
+      } else {
+        const t = q[i] / p[i];
+        if (p[i] < 0) {
+          if (t > t1) return null;
+          if (t > t0) t0 = t;
+        } else {
+          if (t < t0) return null;
+          if (t < t1) t1 = t;
+        }
+      }
+    }
+    return t0 <= t1 ? t0 : null;
+  }
+  function pointOnSegment(a, b, t) {
+    return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+  }
+
+  const SHADOW_L = { x: 640, y: 80 };
+  const SHADOW_Q = { x: 260, y: 420 };
+  const SHADOW_BIAS = 0.05;
+  const SHADOW_DQ = 6.0;
+
+  const MIRROR_P3 = { x: 150, y: 370 };
+  const MIRROR_M = { x: 680, y: 300 };
+  const MIRROR_INCIDENT = { x: MIRROR_M.x - MIRROR_P3.x, y: MIRROR_M.y - MIRROR_P3.y };
+  const MIRROR_N = { x: 1, y: 0 }; // vertical wall, normal points left towards camera
+  const MIRROR_R = reflect2D(MIRROR_INCIDENT, MIRROR_N);
+  const MIRROR_TORUS = {
+    x: 70,
+    y: MIRROR_M.y + (MIRROR_R.y / MIRROR_R.x) * (70 - MIRROR_M.x)
+  };
+  const MIRROR_PANEL_X = 400;
+
+  function shadowPanel(x) {
+    return { x: x - 8, y: 250, w: 16, h: 100 };
+  }
+  function mirrorPanel(y) {
+    return { x: MIRROR_PANEL_X - 10, y: y - 28, w: 20, h: 56 };
+  }
+  function clipT(dA, dB) {
+    return dA / (dA - dB);
+  }
+  function uvAt(t) {
+    return [
+      UV_A[0] + t * (UV_B[0] - UV_A[0]),
+      UV_A[1] + t * (UV_B[1] - UV_A[1])
+    ];
+  }
+  function shadowBlocked() {
+    return segmentRectEntry(SHADOW_L, SHADOW_Q, shadowPanel(state.shadow.x)) !== null;
+  }
+  function mirrorHit() {
+    const entry = segmentRectEntry(MIRROR_M, MIRROR_TORUS, mirrorPanel(state.mirror.y));
+    if (entry !== null) {
+      const hit = pointOnSegment(MIRROR_M, MIRROR_TORUS, entry);
+      return { id: 'O', label: '隔板 O', hit, t: dist(MIRROR_M, hit) / 100, blocked: true };
+    }
+    return {
+      id: 'OBJ-3', label: '圆环 OBJ-3', hit: MIRROR_TORUS,
+      t: dist(MIRROR_M, MIRROR_TORUS) / 100, blocked: false
+    };
+  }
+
+  // ---------- progress helpers ----------
+  function isComplete(level) {
+    return LEVEL_MISSIONS[level].every(f => state.flags[f]);
+  }
+  function isUnlocked(level) {
+    if (level === 'clip') return true;
+    if (level === 'shadow') return isComplete('clip');
+    if (level === 'mirror') return isComplete('shadow');
+    if (level === 'boss') return isComplete('clip') && isComplete('shadow') && isComplete('mirror');
+    return false;
+  }
+  function rankFor(coins) {
+    const ranks = [
+      { min: 0, name: '见习' }, { min: 120, name: '学徒' },
+      { min: 240, name: '技师' }, { min: 370, name: '工程师' },
+      { min: 500, name: '总工程师' }
+    ];
+    let out = { lv: 1, name: ranks[0].name };
+    ranks.forEach((r, i) => { if (coins >= r.min) out = { lv: i + 1, name: r.name }; });
+    return out;
+  }
+  function updateHUD() {
+    const c = $('#coin-count');
+    c.textContent = String(state.coins);
+    const r = rankFor(state.coins);
+    $('#rank-label').textContent = `LV ${r.lv} · ${r.name}`;
+  }
+  function addCoins(n) {
+    state.coins += n;
+    updateHUD();
+    const c = $('#coin-count');
+    c.classList.remove('is-bumping');
+    void c.offsetWidth;
+    c.classList.add('is-bumping');
+  }
+  function updateNav() {
+    $$('.step').forEach(btn => {
+      const key = btn.dataset.go;
+      const unlocked = isUnlocked(key);
+      btn.disabled = !unlocked;
+      btn.classList.toggle('is-active', state.active === key);
+      btn.classList.toggle('is-done', isComplete(key));
+      if (unlocked) btn.removeAttribute('title');
+      else btn.title = '先完成上一关';
+      if (state.active === key) btn.setAttribute('aria-current', 'step');
+      else btn.removeAttribute('aria-current');
+    });
+  }
+
+  // ---------- level 1 ----------
+  function syncClip() {
+    const c = state.clip;
+    const t = clipT(c.dA, c.dB);
+    const uv = uvAt(t);
+    const xA = 80, xB = 700;
+    const xC = xA + t * (xB - xA);
+
+    $('#clip-da').value = String(c.dA);
+    $('#clip-db').value = String(c.dB);
+    $('#clip-da-val').textContent = fmt(c.dA, 1);
+    $('#clip-db-val').textContent = fmt(c.dB, 1);
+    $('#clip-t').textContent = fmt(t, 3);
+    $('#clip-uv').textContent = `(${fmt(uv[0], 2)}, ${fmt(uv[1], 2)})`;
+
+    $('#clip-check-inside').setAttribute('width', String(xC - xA));
+    $('#clip-check-outside').setAttribute('x', String(xC));
+    $('#clip-check-outside').setAttribute('width', String(xB - xC));
+    $('#clip-node-c').setAttribute('cx', String(xC));
+    $('#clip-c-label').setAttribute('x', String(xC));
+    $('#clip-plane-band').setAttribute('x', String(xC - 10));
+    $('#clip-plane-line').setAttribute('x1', String(xC));
+    $('#clip-plane-line').setAttribute('x2', String(xC));
+    $('#clip-plane-label').setAttribute('x', String(xC));
+    $('#clip-t-stage').setAttribute('x', String(xC));
+    $('#clip-t-stage').textContent = `t = ${fmt(t, 3)}`;
+
+    $('#clip-task1').hidden = state.flags.clip1;
+    $('#clip-task2').hidden = !state.flags.clip1;
+    const options = $$('[data-clip-choice]');
+    options.forEach(btn => {
+      btn.disabled = state.flags.clip2;
+      btn.classList.toggle('is-correct', state.flags.clip2 && btn.dataset.clipChoice === '4/5');
+      if (state.flags.clip2) btn.classList.remove('is-wrong');
+    });
+  }
+
+  // ---------- level 2 ----------
+  function syncShadow() {
+    const xO = state.shadow.x;
+    const entry = segmentRectEntry(SHADOW_L, SHADOW_Q, shadowPanel(xO));
+    const blocked = entry !== null;
+    const end = blocked ? pointOnSegment(SHADOW_L, SHADOW_Q, entry) : SHADOW_Q;
+    const dMap = blocked ? 4.0 : 6.0;
+
+    $('#shadow-x').value = String(xO);
+    $('#shadow-x-val').textContent = `x = ${Math.round(xO)}`;
+    $('#shadow-o').setAttribute('x', String(xO - 8));
+    $('#shadow-o-label').setAttribute('x', String(xO));
+    $('#shadow-ray').setAttribute('x2', String(end.x));
+    $('#shadow-ray').setAttribute('y2', String(end.y));
+    $('#shadow-ray').classList.toggle('is-blocked', blocked);
+    $('#shadow-q').classList.toggle('lit', !blocked);
+
+    $('#shadow-dq-bar').style.transform = 'scaleX(' + clamp(SHADOW_DQ / 8, 0, 1) + ')';
+    $('#shadow-dmap-bar').style.transform = 'scaleX(' + clamp(dMap / 8, 0, 1) + ')';
+    $('#shadow-dq-val').textContent = fmt(SHADOW_DQ, 1);
+    $('#shadow-dmap-val').textContent = fmt(dMap, 1);
+
+    const verdict = $('#shadow-verdict');
+    if (blocked) {
+      verdict.textContent = `dQ ${fmt(SHADOW_DQ, 1)} > dMap + bias ${fmt(dMap + SHADOW_BIAS, 2)} → 被遮挡`;
+      verdict.classList.add('is-shaded');
+      verdict.classList.remove('is-lit');
+    } else {
+      verdict.textContent = `dQ ${fmt(SHADOW_DQ, 1)} > dMap + bias ${fmt(dMap + SHADOW_BIAS, 2)} 不成立 → 受光`;
+      verdict.classList.add('is-lit');
+      verdict.classList.remove('is-shaded');
+    }
+
+    $('#shadow-task1').hidden = state.flags.shadow1;
+    $('#shadow-task2').hidden = !state.flags.shadow1;
+    const chips = $$('[data-shadow-chip]');
+    chips.forEach(chip => {
+      chip.classList.toggle('is-selected', state.shadow.selected.has(chip.dataset.shadowChip));
+      chip.disabled = state.flags.shadow2;
+    });
+    $('#shadow-verify').disabled = state.flags.shadow2;
+  }
+
+  // ---------- level 3 ----------
+  function syncMirror() {
+    const y = state.mirror.y;
+    const info = mirrorHit();
+    const hit = info.hit;
+
+    $('#mirror-y').value = String(y);
+    $('#mirror-y-val').textContent = `y = ${Math.round(y)}`;
+    $('#mirror-o').setAttribute('y', String(y - 28));
+    $('#mirror-o-label').setAttribute('y', String(y + 48));
+    $('#mirror-o').classList.toggle('is-hit', info.blocked);
+    $('#mirror-torus').classList.toggle('is-hit', !info.blocked);
+    $('#mirror-ray').setAttribute('x2', String(hit.x));
+    $('#mirror-ray').setAttribute('y2', String(hit.y));
+    $('#mirror-hit-dot').setAttribute('cx', String(hit.x));
+    $('#mirror-hit-dot').setAttribute('cy', String(hit.y));
+    $('#mirror-hit-name').textContent = info.label;
+    $('#mirror-t').textContent = fmt(info.t, 2);
+    $('#mirror-seen').textContent = info.label;
+    $('#mirror-shape').classList.toggle('is-ring', !info.blocked);
+
+    $('#mirror-task1').hidden = state.flags.mirror1;
+    $('#mirror-task2').hidden = !state.flags.mirror1;
+    const chips = $$('[data-mirror-chip]');
+    chips.forEach(chip => {
+      chip.classList.toggle('is-selected', state.mirror.selected.has(chip.dataset.mirrorChip));
+      chip.disabled = state.flags.mirror2;
+    });
+    $('#mirror-verify').disabled = state.flags.mirror2;
+  }
+
+  // ---------- boss ----------
+  function syncBoss() {
+    for (let q = 1; q <= 3; q++) {
+      const done = state.flags['boss' + q];
+      const options = $$(`[data-boss-q="${q}"]`);
+      options.forEach(btn => {
+        btn.disabled = done;
+        btn.classList.toggle('is-correct', done && btn.dataset.bossChoice === BOSS_CORRECT[q]);
+        if (done) btn.classList.remove('is-wrong');
+      });
+    }
+  }
+
+  function syncAll() {
+    syncClip();
+    syncShadow();
+    syncMirror();
+    syncBoss();
+    updateHUD();
+    updateNav();
+  }
+
+  // ---------- feedback / reward ----------
+  let toastTimer = 0;
+  function showToast(text) {
+    const el = $('#toast');
+    el.textContent = text;
+    el.classList.add('is-show');
+    window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => el.classList.remove('is-show'), 2200);
+  }
+  function setFeedback(id, text, tone) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.textContent = text;
+    el.classList.remove('ok', 'bad');
+    if (tone) el.classList.add(tone);
+  }
+  function showCoinPop(amount) {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const el = document.createElement('div');
+    el.className = 'coin-pop';
+    el.textContent = `+${amount}`;
+    document.body.appendChild(el);
+    window.setTimeout(() => el.remove(), 900);
+  }
+  function spawnConfetti(count = 18) {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const colors = ['var(--gold)', 'var(--gold-hi)', 'var(--mint)', 'var(--blue)', 'var(--ink)', 'var(--red)'];
+    for (let i = 0; i < count; i++) {
+      const piece = document.createElement('span');
+      piece.className = 'confetti-piece';
+      piece.style.setProperty('--x', (window.innerWidth * (0.18 + Math.random() * 0.64)).toFixed(0) + 'px');
+      piece.style.setProperty('--y', (window.innerHeight * (0.18 + Math.random() * 0.28)).toFixed(0) + 'px');
+      piece.style.setProperty('--dx', (Math.random() * 360 - 180).toFixed(0) + 'px');
+      piece.style.setProperty('--dy', (220 + Math.random() * 330).toFixed(0) + 'px');
+      piece.style.setProperty('--rot', (Math.random() * 900 - 450).toFixed(0) + 'deg');
+      piece.style.setProperty('--dur', (0.9 + Math.random() * 0.5).toFixed(2) + 's');
+      piece.style.setProperty('--c', colors[Math.floor(Math.random() * colors.length)]);
+      piece.style.animationDelay = (Math.random() * 0.12).toFixed(2) + 's';
+      document.body.appendChild(piece);
+      window.setTimeout(() => piece.remove(), 1700);
+    }
+  }
+
+  let winLevel = null;
+  let focusBeforeWin = null;
+  function showWin(level) {
+    winLevel = level;
+    focusBeforeWin = document.activeElement;
+    $('#win').hidden = false;
+    $('#win-kicker').textContent = level === 'boss' ? '最终通关' : '关卡完成';
+    $('#win-title').textContent = level === 'boss' ? '开题准备完成' : `${LEVEL_TITLE[level]}通过`;
+    $('#win-desc').textContent = level === 'boss'
+      ? `裁剪、阴影、一次反射都过了一遍。通关奖励 +${LEVEL_BONUS.boss} 已计入。下一步：按 8 分钟讲稿完整讲一遍。`
+      : `${LEVEL_DESC[level]} 通关奖励 +${LEVEL_BONUS[level]} 已计入。`;
+    $('#win-coin').textContent = String(state.coins);
+    $('#win-primary').textContent = level === 'boss' ? '回到第一关' : '继续';
+    $('#win-close').textContent = level === 'boss' ? '留在这里' : '留在这关';
+    window.setTimeout(() => $('#win-primary').focus(), 0);
+    spawnConfetti(30);
+  }
+  function closeWin() {
+    if ($('#win').hidden) return;
+    $('#win').hidden = true;
+    if (focusBeforeWin && typeof focusBeforeWin.focus === 'function') focusBeforeWin.focus();
+  }
+
+  function finishMission(flag, message) {
+    if (state.flags[flag]) return;
+    state.flags[flag] = true;
+    addCoins(REWARDS[flag]);
+    showCoinPop(REWARDS[flag]);
+    showToast(`+${REWARDS[flag]} 渲染币 · ${message}`);
+    spawnConfetti(16);
+    const level = MISSION_LEVEL[flag];
+    syncAll();
+    if (isComplete(level) && !state.flags[level + 'Bonus']) {
+      state.flags[level + 'Bonus'] = true;
+      addCoins(LEVEL_BONUS[level]);
+      showWin(level);
+    }
+    updateHUD();
+    updateNav();
+  }
+
+  function goTo(level) {
+    if (!isUnlocked(level)) return;
+    closeWin();
+    state.active = level;
+    $$('.level').forEach(sec => {
+      sec.hidden = sec.dataset.level !== level;
+    });
+    updateNav();
+    window.scrollTo(0, 0);
+  }
+
+  function decorateTasks() {
+    const taskRewards = {
+      'clip-task1': 40, 'clip-task2': 40,
+      'shadow-task1': 40, 'shadow-task2': 40,
+      'mirror-task1': 40, 'mirror-task2': 50
+    };
+    Object.entries(taskRewards).forEach(([id, reward]) => {
+      const top = document.getElementById(id)?.querySelector('.mission-top');
+      if (!top) return;
+      const tag = document.createElement('span');
+      tag.className = 'task-reward';
+      tag.textContent = `+${reward} 渲染币`;
+      top.appendChild(tag);
+    });
+    $$('.boss-card').forEach(card => {
+      const bar = card.querySelector('.task-no')?.parentElement;
+      if (!bar) return;
+      const tag = document.createElement('span');
+      tag.className = 'task-reward';
+      tag.textContent = '+20 渲染币';
+      bar.appendChild(tag);
+    });
+    $$('.feedback').forEach(el => el.setAttribute('aria-live', 'polite'));
+  }
+
+  // ---------- events ----------
+  function bindEvents() {
+    $$('.step').forEach(btn => {
+      btn.addEventListener('click', () => goTo(btn.dataset.go));
+    });
+
+    const onClipInput = () => {
+      state.clip.dA = Number($('#clip-da').value);
+      state.clip.dB = Number($('#clip-db').value);
+      syncClip();
+      const t = clipT(state.clip.dA, state.clip.dB);
+      if (!state.flags.clip1 && Math.abs(t - GOAL_T) <= 0.001) {
+        setFeedback('clip-feedback', '目标达成。C 在 A→B 的 2/3 处。', 'ok');
+        finishMission('clip1', 'C 推到了目标 UV');
+      }
+    };
+    $('#clip-da').addEventListener('input', onClipInput);
+    $('#clip-db').addEventListener('input', onClipInput);
+
+    $$('[data-clip-choice]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (state.flags.clip2) return;
+        $$('[data-clip-choice]').forEach(b => b.classList.remove('is-wrong'));
+        const value = btn.dataset.clipChoice;
+        if (value === '4/5') {
+          btn.classList.add('is-correct');
+          setFeedback('clip-quiz-feedback', '对。t = 4 / (4 − (−1)) = 4/5。', 'ok');
+          finishMission('clip2', '比例算对了');
+        } else {
+          btn.classList.add('is-wrong');
+          setFeedback('clip-quiz-feedback', `还不对。t = dA / (dA − dB) = 4 / (4 − (−1)) = 4/5。`, 'bad');
+          const box = $('#clip-options');
+          box.classList.remove('is-nudging');
+          void box.offsetWidth;
+          box.classList.add('is-nudging');
+        }
+      });
+    });
+
+    const onShadowInput = () => {
+      state.shadow.x = Number($('#shadow-x').value);
+      syncShadow();
+      if (!state.flags.shadow1 && !shadowBlocked()) {
+        setFeedback('shadow-feedback', 'Q 受光了。', 'ok');
+        finishMission('shadow1', 'Q 重新受光');
+      }
+    };
+    $('#shadow-x').addEventListener('input', onShadowInput);
+    $$('[data-shadow-chip]').forEach(chip => {
+      chip.addEventListener('click', () => {
+        if (state.flags.shadow2) return;
+        const val = chip.dataset.shadowChip;
+        if (state.shadow.selected.has(val)) state.shadow.selected.delete(val);
+        else state.shadow.selected.add(val);
+        syncShadow();
+        setFeedback('shadow-quiz-feedback', '', '');
+      });
+    });
+    $('#shadow-verify').addEventListener('click', () => {
+      if (state.flags.shadow2) return;
+      const s = state.shadow.selected;
+      const correct = s.size === 2 && s.has('dq') && s.has('dmap');
+      if (correct) {
+        setFeedback('shadow-quiz-feedback', '对。只比较 dQ 与阴影图深度 dMap。', 'ok');
+        finishMission('shadow2', '阴影判断选对了');
+      } else {
+        setFeedback('shadow-quiz-feedback', '还不对。dCam 只管相机是否能看见 Q；UV 是纹理采样。', 'bad');
+        const box = $('#shadow-chips');
+        box.classList.remove('is-nudging');
+        void box.offsetWidth;
+        box.classList.add('is-nudging');
+      }
+    });
+
+    const onMirrorInput = () => {
+      state.mirror.y = Number($('#mirror-y').value);
+      syncMirror();
+      const info = mirrorHit();
+      if (!state.flags.mirror1 && !info.blocked) {
+        setFeedback('mirror-feedback', '圆环出现了。', 'ok');
+        finishMission('mirror1', '反射线越过了隔板');
+      }
+    };
+    $('#mirror-y').addEventListener('input', onMirrorInput);
+    $$('[data-mirror-chip]').forEach(chip => {
+      chip.addEventListener('click', () => {
+        if (state.flags.mirror2) return;
+        const val = chip.dataset.mirrorChip;
+        if (state.mirror.selected.has(val)) state.mirror.selected.delete(val);
+        else state.mirror.selected.add(val);
+        syncMirror();
+        setFeedback('mirror-quiz-feedback', '', '');
+      });
+    });
+    $('#mirror-verify').addEventListener('click', () => {
+      if (state.flags.mirror2) return;
+      const s = state.mirror.selected;
+      const correct = s.size === 3 && s.has('id') && s.has('t') && s.has('indirect');
+      if (correct) {
+        setFeedback('mirror-quiz-feedback', '对。R 不变；命中 ID、t 和间接光颜色改变。', 'ok');
+        finishMission('mirror2', '间接光变化判断正确');
+      } else {
+        setFeedback('mirror-quiz-feedback', '还不对。R 只由入射方向和法向决定；移开 O 后 R 不变。', 'bad');
+        const box = $('#mirror-chips');
+        box.classList.remove('is-nudging');
+        void box.offsetWidth;
+        box.classList.add('is-nudging');
+      }
+    });
+
+    $$('[data-boss-q]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const q = Number(btn.dataset.bossQ);
+        const flag = 'boss' + q;
+        if (state.flags[flag]) return;
+        const choice = btn.dataset.bossChoice;
+        const group = $$(`[data-boss-q="${q}"]`);
+        group.forEach(b => b.classList.remove('is-wrong'));
+        if (choice === BOSS_CORRECT[q]) {
+          group.forEach(b => {
+            b.classList.add('is-correct');
+            b.disabled = true;
+          });
+          const explanations = {
+            1: '对。t = 4 / (4 − (−2)) = 2/3。',
+            2: '对。6.0 > 4.0 + 0.05，Q 被遮挡。',
+            3: '对。R 只由入射方向和法向决定；移开 O 不改 R。'
+          };
+          setFeedback('boss-feedback-' + q, explanations[q], 'ok');
+          finishMission(flag, '答对一题');
+        } else {
+          group.forEach(b => b.classList.remove('is-wrong'));
+          btn.classList.add('is-wrong');
+          const hints = {
+            1: '再算一次：t = dA / (dA − dB) = 4 / (4 − (−2)) = 2/3。',
+            2: '把 dQ 与 dMap + bias 比：6.0 与 4.05。',
+            3: '移开 O 后，最近命中和 t 会变；R 的方向不变。'
+          };
+          setFeedback('boss-feedback-' + q, hints[q], 'bad');
+          const box = btn.closest('.options');
+          box.classList.remove('is-nudging');
+          void box.offsetWidth;
+          box.classList.add('is-nudging');
+        }
+      });
+    });
+
+    $('#win-close').addEventListener('click', closeWin);
+    $('#win-primary').addEventListener('click', () => {
+      const level = winLevel;
+      closeWin();
+      if (level === 'boss') {
+        goTo('clip');
+      } else if (level) {
+        goTo(NEXT_LEVEL[level]);
+      }
+    });
+    $('#reset-btn').addEventListener('click', () => {
+      if (window.confirm('重新开始全部关卡？当前渲染币和进度会清零。')) window.location.reload();
+    });
+  }
+
+  function init() {
+    decorateTasks();
+    bindEvents();
+    syncAll();
+    goTo('clip');
+    if (new URLSearchParams(window.location.search).has('selftest')) {
+      window.setTimeout(runSelfTest, 50);
+    }
+  }
+
+  // ---------- self-test (only with ?selftest=1) ----------
+  function runSelfTest() {
+    const results = [];
+    const check = (name, cond, detail = '') => results.push({ name, pass: Boolean(cond), detail });
+    const near = (a, b, eps = 1e-6) => Math.abs(a - b) <= eps;
+    const setRange = (sel, value) => {
+      const el = $(sel);
+      el.value = String(value);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    const click = (sel) => {
+      const el = $(sel);
+      if (!el) throw new Error('missing ' + sel);
+      el.click();
+    };
+    const clickAll = (sel) => $$(sel).forEach(b => b.click());
+
+    check('clip t(2,-1)', near(clipT(2, -1), 2 / 3), 't=2/3');
+    check('clip t(4,-2)', near(clipT(4, -2), 2 / 3), 't=2/3');
+    check('clip UV at 2/3', near(uvAt(2 / 3)[0], 0.6) && near(uvAt(2 / 3)[1], 0.8));
+    check('shadow blocked at x=394', shadowBlocked());
+    check('mirror reflects', near(MIRROR_R.x, -530) && near(MIRROR_R.y, -70));
+    check('mirror torus on reflected line', near(MIRROR_R.y / MIRROR_R.x, (MIRROR_TORUS.y - MIRROR_M.y) / (MIRROR_TORUS.x - MIRROR_M.x), 1e-6));
+    const initialMirror = mirrorHit();
+    check('mirror initial hits the panel', initialMirror.id === 'O' && near(initialMirror.t, 2.72, 0.02));
+
+    // Level 1: target then quiz
+    setRange('#clip-da', 2);
+    setRange('#clip-db', -1);
+    check('clip1 unlocked by target', state.flags.clip1);
+    check('clip1 gives coins', state.coins === 40);
+    check('quiz appears', !$('#clip-task2').hidden);
+    click('[data-clip-choice="2/3"]');
+    check('wrong clip quiz gives no flag', !state.flags.clip2 && state.coins === 40);
+    click('[data-clip-choice="4/5"]');
+    check('clip2 unlocked by quiz', state.flags.clip2);
+    check('clip level bonus', state.flags.clipBonus && state.coins === 120);
+    check('shadow nav unlocked', !$('[data-go="shadow"]').disabled);
+    const coinsAfterClip = state.coins;
+    setRange('#clip-da', 3);
+    setRange('#clip-da', 2);
+    check('no double reward when returning to target', state.coins === coinsAfterClip);
+    if (!$('#win').hidden) click('#win-primary');
+    check('continue button enters shadow', state.active === 'shadow' && !$('#level-shadow').hidden);
+
+    // Level 2
+    setRange('#shadow-x', 300);
+    check('shadow1 unlocked when Q lit', state.flags.shadow1);
+    check('shadow1 gives coins', state.coins === 160);
+    check('shadow quiz appears', !$('#shadow-task2').hidden);
+    clickAll('[data-shadow-chip="dcam"], [data-shadow-chip="uv"]');
+    click('#shadow-verify');
+    check('wrong shadow choice gives no quiz flag', !state.flags.shadow2 && state.coins === 160);
+    clickAll('[data-shadow-chip="dcam"], [data-shadow-chip="uv"], [data-shadow-chip="dq"], [data-shadow-chip="dmap"]');
+    click('#shadow-verify');
+    check('shadow2 unlocked', state.flags.shadow2);
+    check('shadow level bonus', state.flags.shadowBonus && state.coins === 240);
+    check('mirror nav unlocked', !$('[data-go="mirror"]').disabled);
+    if (!$('#win').hidden) click('#win-primary');
+    check('continue button enters mirror', state.active === 'mirror' && !$('#level-mirror').hidden);
+
+    // Level 3
+    setRange('#mirror-y', 160);
+    check('mirror1 unlocked when ring appears', state.flags.mirror1);
+    check('mirror1 gives coins', state.coins === 280);
+    check('mirror quiz appears', !$('#mirror-task2').hidden);
+    clickAll('[data-mirror-chip="r"], [data-mirror-chip="id"], [data-mirror-chip="t"]');
+    click('#mirror-verify');
+    check('wrong mirror choice gives no quiz flag', !state.flags.mirror2 && state.coins === 280);
+    click('[data-mirror-chip="r"]');
+    click('[data-mirror-chip="indirect"]');
+    click('#mirror-verify');
+    check('mirror2 unlocked', state.flags.mirror2);
+    check('mirror level bonus', state.flags.mirrorBonus && state.coins === 370);
+    check('boss nav unlocked', !$('[data-go="boss"]').disabled);
+    if (!$('#win').hidden) click('#win-primary');
+    check('continue button enters boss', state.active === 'boss' && !$('#level-boss').hidden);
+
+    // Boss
+    click('[data-boss-q="1"][data-boss-choice="b"]');
+    click('[data-boss-q="2"][data-boss-choice="a"]');
+    click('[data-boss-q="3"][data-boss-choice="a"]');
+    check('boss complete', state.flags.boss1 && state.flags.boss2 && state.flags.boss3);
+    check('boss bonus and total coins', state.flags.bossBonus && state.coins === 500);
+    check('final win overlay visible', !$('#win').hidden);
+    if (!$('#win').hidden) click('#win-primary');
+    check('final button returns to clip', state.active === 'clip' && !$('#level-clip').hidden);
+
+    const failures = results.filter(r => !r.pass);
+    const log = document.createElement('pre');
+    log.id = 'selftest-log';
+    log.hidden = true;
+    log.textContent = results.map(r => `${r.pass ? 'PASS' : 'FAIL'} ${r.name}${r.detail ? ' — ' + r.detail : ''}`).join('\n') + `\nTOTAL ${results.length - failures.length}/${results.length} ${failures.length ? 'FAIL' : 'PASS'}`;
+    document.body.appendChild(log);
+    document.documentElement.dataset.selftest = failures.length ? 'fail' : 'pass';
+  }
+
+  window.__renderLab = { state, flags: state.flags, goTo, syncAll, clipT, shadowBlocked, mirrorHit };
+  init();
+})();
+
+</script>
+</body>
+</html>

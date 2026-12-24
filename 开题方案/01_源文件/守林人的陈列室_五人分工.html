@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin:0; width:1600px; height:860px; overflow:hidden; }
+  body {
+    font-family: "Hiragino Sans GB", "PingFang SC", "Microsoft YaHei", sans-serif;
+    color:#2b2117;
+    background:
+      radial-gradient(circle at 14% 4%, rgba(204,164,91,.20), transparent 32%),
+      radial-gradient(circle at 90% 96%, rgba(36,88,69,.15), transparent 36%),
+      #f2e8d2;
+  }
+  .page {
+    width: 1600px; height: 860px; padding: 28px 34px 22px;
+    background:
+      linear-gradient(rgba(255,255,255,.30), rgba(255,255,255,0)),
+      repeating-linear-gradient(0deg, rgba(83,61,36,.045) 0 1px, transparent 1px 7px);
+    border: 2px solid #5a4228;
+    box-shadow: inset 0 0 0 7px #f2e8d2, inset 0 0 0 9px rgba(90,66,40,.35);
+  }
+  .top { display:flex; align-items:flex-end; justify-content:space-between; border-bottom:2px solid #5a4228; padding-bottom:12px; margin-bottom:14px; }
+  h1 { margin:0; font-size:40px; letter-spacing:2px; color:#17382d; font-weight:800; }
+  .sub { margin-top:7px; font-size:19px; color:#6f593d; letter-spacing:1px; }
+  .route { text-align:right; font-size:18px; color:#6f593d; line-height:1.55; }
+  .route b { color:#17382d; }
+  table { width:100%; border-collapse:collapse; table-layout:fixed; }
+  th { background:#17382d; color:#f7ecd2; font-size:21px; padding:10px 9px; border:1px solid #17382d; letter-spacing:1px; }
+  td { border:1px solid #b79b6c; padding:10px 12px; vertical-align:top; font-size:18px; line-height:1.42; }
+  tr:nth-child(even) td { background:rgba(255,255,255,.25); }
+  .role { font-size:19px; font-weight:800; color:#17382d; }
+  .role small { display:block; margin-top:5px; font-size:15px; font-weight:500; color:#7e6647; line-height:1.35; }
+  .tag { display:inline-block; margin-top:8px; padding:2px 8px; border-radius:20px; background:#e0c18a; color:#3a2a17; font-size:14px; }
+  .code { font-size:16px; color:#4a3927; }
+  .judge { font-size:17px; color:#2d3e31; }
+  .judge b { color:#7a4d1c; }
+  .page-col { font-size:17px; color:#314b3c; }
+  .footer { margin-top:13px; display:flex; gap:16px; align-items:stretch; }
+  .note { flex:1; background:#17382d; color:#f6ecd5; border-radius:8px; padding:11px 15px; font-size:17px; line-height:1.4; }
+  .note b { color:#f2c878; }
+  .warn { flex:1; background:#efe0bd; border:1px solid #b79b6c; border-radius:8px; padding:11px 15px; font-size:17px; line-height:1.4; color:#3b2b1a; }
+  .warn b { color:#7a4d1c; }
+  .cn { font-size:14px; color:#836b4b; margin-left:3px; }
+  .muted { color:#816a4b; }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="top">
+    <div>
+      <h1>守林人的陈列室 · 五人分工</h1>
+      <div class="sub">每人一个模块、一个可核验判断；同一帧状态，光栅化与 CPU 光追共用。</div>
+    </div>
+    <div class="route">
+      <b>路线</b> P0 门内起点 → P1 保险箱 → P2 桌前 → P3 柜前镜面<br>
+      <b>共同要求</b> 8 分钟课堂初答（关 AI） · 个人记录 · 能独立复跑
+    </div>
+  </div>
+
+  <table>
+    <colgroup>
+      <col style="width:12%"><col style="width:31%"><col style="width:24%"><col style="width:24%"><col style="width:9%">
+    </colgroup>
+    <thead>
+      <tr>
+        <th>角色</th><th>负责模块</th><th>代码 / 接口</th><th>可核验的技术判断</th><th>开题</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><div class="role">A<br><small>场景 / 主程序</small></div><div class="tag">集成方</div></td>
+        <td>3 个 OBJ 展品、场景表、对象 ID、纹理、M/V/P、交互、深度消隐、整体集成；本周 P2 静态主链路。</td>
+        <td class="code">Lesson12：My_Obj_Loader / My_Model3D / My_View_Transform / My_Projection3D / My_Texture / My_3D_Display；<br>main.cpp；新建 SceneState。</td>
+        <td class="judge">同一帧的相机、灯光、遮挡件和对象 ID，必须同时服务光栅化与 CPU 光追；<b>不能一边改了灯，另一边还用旧状态。</b></td>
+        <td class="page-col">场景概述<br>复用 / 新写</td>
+      </tr>
+      <tr>
+        <td><div class="role">B<br><small>曲面 / 路线</small></div><div class="tag">关键路径</div></td>
+        <td>门帘 B 样条自由曲面、采样密度、Bézier/B 样条参观路线、暂停 / 回指定机位、2D 羊皮纸导航。</td>
+        <td class="code">Lesson9：My_Bezier / My_BSpline / My_Surface；<br>Lesson5：clip_utils（2D 线段 / Bresenham）；圆、填充复用 Lesson2/3 算法。</td>
+        <td class="judge">控制点或采样参数变了才重建采样；相机变化只重算 V。<b>暂停、回位不能改场景状态；2D 导航用线段 / 圆 / 填充 + 2D 裁剪。</b></td>
+        <td class="page-col">路线<br>2D 导航</td>
+      </tr>
+      <tr>
+        <td><div class="role">C<br><small>实验一</small></div></td>
+        <td>羊皮纸南边跨近平面；选边 e=A→B；记录新顶点 C、t、UV；纹理截断对照。</td>
+        <td class="code">My_Frustum_Clip / clipOnePlanePN；纹理采样；My_3D_Display 的片元路径。</td>
+        <td class="judge">位置、法向、UV 用同一个 <b>t = dA / (dA−dB)</b> 插值；屏幕插值再按 <b>q = 1/w</b> 透视修正。</td>
+        <td class="page-col">实验一</td>
+      </tr>
+      <tr>
+        <td><div class="role">D<br><small>实验二</small></div></td>
+        <td>主灯 L、阴影图、移动木牌 O₂；Q 的相机深度、光源空间深度、阴影图深度、bias 与直接光日志。</td>
+        <td class="code">My_Lighting / My_Shadow；光源空间 V/P；阴影测试；buildShadowMap 在 main.cpp；Q 固定、只移动 O₂。</td>
+        <td class="judge">阴影比较用<b>光源空间深度</b>：<b>dQ &gt; dMap + bias</b> 才判遮挡；相机深度只负责可见性，不参加这次比较。</td>
+        <td class="page-col">实验二</td>
+      </tr>
+      <tr>
+        <td><div class="role">E<br><small>实验三</small></div></td>
+        <td>CPU 主射线 + 一次镜面反射；柜上旧镜 M；移开 O₃ 后命中保险箱目标；记录 R、ID、t、线性 RGB。</td>
+        <td class="code">新写 CPU 主射线 / 二次射线；复用 main.cpp 的 rayTriangle / shadeHit；<br>R = D − 2(D·N)N。</td>
+        <td class="judge">反射只追一次；移开 O₃ 后 <b>R 不变</b>，最近命中 ID 改变、t 变大；<b>只有间接光项变化。</b></td>
+        <td class="page-col">实验三</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="footer">
+    <div class="note"><b>协作边界</b>　A 持有 SceneState；B 写相机状态；C / D / E 只读同一帧。C / D / E 各守一个实验，不互相合并。</div>
+    <div class="warn"><b>开题最低要求</b>　场景与路线、三个实验的设计与预测、复用 / 新写与本周切片、分工。开题不展示最终代码和结果。</div>
+  </div>
+</div>
+</body>
+</html>

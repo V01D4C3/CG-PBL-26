@@ -1,0 +1,1842 @@
+// 计算机图形学 第 10 周：OBJ 简单光照与阴影
+// 只保留 torus + 阴影接收平面；曲线/曲面模块已移除。
+#include "platform_glut.h"
+#include "GLUT.H"
+
+#include "My_3D_Display.h"
+#include "My_Frustum_Clip.h"
+#include "My_Lighting.h"
+#include "My_Model3D.h"
+#include "My_Obj_Loader.h"
+#include "My_Projection3D.h"
+#include "My_Texture.h"
+#include "My_View_Transform.h"
+#include "My_Grid.h"
+
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+
+//---------------------------------------------------------------------------
+// 缓冲
+//---------------------------------------------------------------------------
+float depthBuffer[WIN_H][WIN_W];
+int colorBuffer[WIN_H][WIN_W][3];
+bool g_depthTestOn = true;
+
+//---------------------------------------------------------------------------
+// 管线常量
+//---------------------------------------------------------------------------
+static const float PROJ_D = -2.0f;
+static float g_nearZ = 1.0f;
+static const float FAR_Z = 30.0f;
+static const float TAN_HALF = 0.5f;
+static const float ORTHO_HALF = 3.0f;
+static const float SCREEN_SCALE = 280.0f;
+static const float DEPTH_CLEAR = -1e9f;
+
+//---------------------------------------------------------------------------
+// 模型 / 视点
+//---------------------------------------------------------------------------
+static float modelTx = 0, modelTy = 0, modelTz = 0;
+static float modelRx = 0, modelRy = 0, modelRz = 0;
+static float modelSx = 1, modelSy = 1, modelSz = 1;
+static my_homogeneous_point modelCenter(0, 0, 0, 1);
+
+static float camYaw = 0.50f;
+static float camPitch = 0.25f;
+static float camRadius = 5.5f;
+static my_homogeneous_point camTarget(0, 0, 0, 1);
+
+static bool usePerspective = true;
+static bool cullBackfaceOn = true;
+static bool fillMode = true;
+
+//---------------------------------------------------------------------------
+// 光照 / 阴影
+//---------------------------------------------------------------------------
+static bool g_lightingOn = true;
+static int g_lightMode = 0;   // 0=叠加 1=环境 2=漫反射 3=高光 4=关闭
+// 着色策略：Flat 一个面一次光；Gouraud 顶点算色、面内插值；
+// Phong 片元插值 P/N/UV，单位化 N 后逐片元重算光照。
+static int g_shadeMode = 2;   // 0=Flat 1=Gouraud 2=Phong
+static bool g_shadowOn = true;
+// 纹理开关与过滤方式：U 切开关，K 切最近邻/双线性
+static bool g_textureOn = true;
+static bool g_bilinear = true;
+static bool g_shadowDebug = false;
+static bool g_cabinMode = true;
+static bool g_gridView = false;
+
+// 光源在“世界空间”定义：R 键绕世界 Y 转，每帧再乘 V 得到 g_lightPosView。
+// 这样光源不会跟着相机转，shadow map 也能用同一个世界空间光源。
+static float g_lightYaw = -0.60f;
+static float g_lightPitch = 0.30f;
+static float g_lightRadius = 10.0f;
+static Vec3 g_lightWorld = {0.0f, 0.0f, 0.0f};
+static Vec3 g_lightPosView = {3.0f, 3.0f, -1.0f};
+
+// 第二盏点光源：不同位置、暖色；先只做直接光，不单独建 shadow map
+static float g_light2Yaw = 2.40f;
+static float g_light2Pitch = 0.35f;
+static float g_light2Radius = 7.0f;
+static Vec3 g_light2World = {0.0f, 0.0f, 0.0f};
+static Vec3 g_light2PosView = {0.0f, 0.0f, 0.0f};
+static float g_light2Il[3] = {1.0f, 0.65f, 0.35f};
+
+// Shadow map：从光源看场景的深度图。
+// 存的是光源空间线性深度 D=-z_light，比较时用 D，bias 的单位就是世界单位。
+static const int SHADOW_SIZE = 1024;
+static const float LIGHT_PROJ_D = -1.5f;   // 光源投影面，控制光源 FOV（越小越广）
+static const float SHADOW_BIAS = 0.05f;
+static std::vector<float> g_shadowMap;
+static std::vector<float> g_shadowMap2;
+static Matrix4 g_lightView = matIdentity();
+static Matrix4 g_cameraToLight = matIdentity();
+static Matrix4 g_light2View = matIdentity();
+static Matrix4 g_light2CameraToLight = matIdentity();
+
+static float g_lightIl[3] = {1.0f, 1.0f, 1.0f};
+static const float LIGHT_IA[3] = {0.2f, 0.2f, 0.2f};
+static const float MAT_KA[3] = {0.1f, 0.1f, 0.1f};
+static const float MAT_KS[3] = {0.2f, 0.2f, 0.2f};
+static const float MAT_SHININESS = 32.0f;   // 高光指数，越大亮斑越集中
+
+//---------------------------------------------------------------------------
+// 场景
+//---------------------------------------------------------------------------
+static Model3D g_objMesh;    // 船（OBJ）
+static Model3D g_planeMesh;
+
+// 最小场景对象接口：几何 + 模型变换 + 后续可扩展的标志。
+struct SceneObject {
+    Model3D mesh;
+    Matrix4 model = matIdentity();
+    const Texture* texture = nullptr;
+    bool mirror = false;
+    bool visible = true;
+    bool receiveShadow = false;
+};
+static std::vector<SceneObject> g_scene;
+static Model3D g_roomMesh;
+static Model3D g_gridMesh;
+static Model3D g_tableMesh;
+static Model3D g_parchmentMesh;
+static const float CELL_SIZE = 2.0f;
+static const float GRID_EYE_HEIGHT = 1.8f;
+static const float FREE_EYE_HEIGHT = 2.0f;
+static const float PLAYER_RADIUS = 0.33f;
+static const float MODE_TWEEN_TIME = 0.38f;
+static const float STEP_TWEEN_TIME = 0.24f;
+static const float TURN_TWEEN_TIME = 0.22f;
+static const float HALF_PI = 1.57079632679f;
+static const float ROOM_W = 7.0f * CELL_SIZE;
+static const float ROOM_D = 4.0f * CELL_SIZE;
+static const float ROOM_H = 4.2f;  // 只放大平面，房间高度和桌高不变
+
+enum MoveMode {
+    MOVE_FREE,
+    MOVE_GRID
+};
+static MoveMode g_moveMode = MOVE_FREE;
+
+// 第一人称相机：眼高固定，只在 XZ 平面移动。
+struct CabinCamera {
+    Vec3 eye;
+    float yaw;    // 0 朝 -Z，正值向右
+    float pitch;  // 正值抬头
+};
+static CabinCamera g_player = {
+    {2.5f * CELL_SIZE, FREE_EYE_HEIGHT, 3.5f * CELL_SIZE}, 0.0f, -0.30f
+};
+static bool g_moveKeys[256] = {false};
+static bool g_arrowKeys[4] = {false};  // 左/右/上/下
+static float g_mouseTurnAccum = 0.0f;
+
+// 模式切换、格点移动的相机平滑过渡。
+struct CameraTween {
+    bool active = false;
+    float t = 0.0f;
+    float duration = 0.0f;
+    Vec3 fromEye = {0, 0, 0};
+    Vec3 toEye = {0, 0, 0};
+    float fromYaw = 0.0f;
+    float toYaw = 0.0f;
+    float fromPitch = 0.0f;
+    float toPitch = 0.0f;
+};
+static CameraTween g_tween;
+
+// 全局光照：地面一次镜面反射
+struct SceneTri {
+    Vec3 a, b, c;
+    Vec3 na, nb, nc;
+    float kd[3];
+};
+static std::vector<SceneTri> g_sceneTris;
+static bool g_reflectionOn = true;
+static const float REFLECTION_K = 0.45f;
+static Texture g_texChecker;
+static Texture g_texTorus;
+static bool g_objReady = false;
+static std::string g_objPath;
+
+struct FrameStats {
+    int facesTotal = 0;
+    int facesDrawn = 0;
+    int facesCulled = 0;
+    int facesOutside = 0;
+    int facesPartial = 0;
+    int nonWhite = 0;
+    double ms = 0;
+};
+static FrameStats g_lastStats;
+static unsigned long g_frameNo = 0;
+
+//---------------------------------------------------------------------------
+// 矩阵
+//---------------------------------------------------------------------------
+static Matrix4 buildModelMatrix() {
+    Matrix4 T = matTranslate(modelTx, modelTy, modelTz);
+    Matrix4 Tc = matTranslate(modelCenter.x, modelCenter.y, modelCenter.z);
+    Matrix4 R = matMultiply(matRotateZ(modelRz),
+                 matMultiply(matRotateY(modelRy), matRotateX(modelRx)));
+    Matrix4 S = matScale(modelSx, modelSy, modelSz);
+    Matrix4 Tneg = matTranslate(-modelCenter.x, -modelCenter.y, -modelCenter.z);
+    return matMultiply(T, matMultiply(Tc, matMultiply(R, matMultiply(S, Tneg))));
+}
+
+static void resetTransform() {
+    modelTx = modelTy = modelTz = 0;
+    modelRx = modelRy = modelRz = 0;
+    modelSx = modelSy = modelSz = 1;
+}
+
+static void resetCamera() {
+    camYaw = 0.50f;
+    camPitch = 0.25f;
+    camRadius = 5.5f;
+    camTarget = my_homogeneous_point(0, 0, 0, 1);
+    modelCenter = camTarget;
+}
+
+//---------------------------------------------------------------------------
+// 平面 / OBJ
+//---------------------------------------------------------------------------
+static void buildPlaneMesh() {
+    g_planeMesh = Model3D();
+    const int N = 80;
+    const float S = 3.0f;
+    const float Y = -1.0f;   // 水平地面：y=-1，法向 +Y
+
+    for (int i = 0; i <= N; ++i) {
+        for (int j = 0; j <= N; ++j) {
+            float x = -S + 2.0f * S * (float)i / (float)N;
+            float z = -S + 2.0f * S * (float)j / (float)N;
+            g_planeMesh.vertices.push_back(my_homogeneous_point(x, Y, z, 1));
+            g_planeMesh.normals.push_back(my_homogeneous_point(0, 1, 0, 0));
+            // 地面 UV：x/z ∈ [-S,S] 映射到 [0,1]
+            g_planeMesh.uvs.push_back(my_homogeneous_point(
+                (x + S) / (2.0f * S), (z + S) / (2.0f * S), 0.0f, 0.0f));
+        }
+    }
+    for (int i = 0; i < N; ++i) {
+        for (int j = 0; j < N; ++j) {
+            int a = i * (N + 1) + j;
+            int b = a + 1;                 // z+
+            int c = (i + 1) * (N + 1) + j; // x+
+            int d = c + 1;
+            Face f;
+            f.id = (int)g_planeMesh.faces.size();
+            f.vIndices = {a, b, d, c};      // 绕序朝 +Y
+            f.vtIndices.assign(4, -1);
+            f.vnIndices.assign(4, -1);
+            f.color[0] = 0.80f;
+            f.color[1] = 0.80f;
+            f.color[2] = 0.82f;
+            g_planeMesh.faces.push_back(f);
+        }
+    }
+    g_planeMesh.outwardNormals = true;
+}
+
+// 给房间/格子追加一个四边形面。
+// desiredN 指向希望看到的面法向；函数会自动翻转绕序，避免背面剔除吃掉。
+static void addQuadFace(Model3D& mesh,
+                        const my_homogeneous_point& a,
+                        const my_homogeneous_point& b,
+                        const my_homogeneous_point& c,
+                        const my_homogeneous_point& d,
+                        float nx, float ny, float nz,
+                        float r, float g, float bl) {
+    my_homogeneous_point p[4] = {a, b, c, d};
+    float x1 = p[1].x - p[0].x, y1 = p[1].y - p[0].y, z1 = p[1].z - p[0].z;
+    float x2 = p[2].x - p[0].x, y2 = p[2].y - p[0].y, z2 = p[2].z - p[0].z;
+    float cx = y1 * z2 - z1 * y2;
+    float cy = z1 * x2 - x1 * z2;
+    float cz = x1 * y2 - y1 * x2;
+    if (cx * nx + cy * ny + cz * nz < 0.0f) {
+        my_homogeneous_point tmp = p[1];
+        p[1] = p[3];
+        p[3] = tmp;
+    }
+
+    int base = (int)mesh.vertices.size();
+    for (int i = 0; i < 4; ++i) {
+        mesh.vertices.push_back(p[i]);
+        mesh.normals.push_back(my_homogeneous_point(nx, ny, nz, 0.0f));
+    }
+    Face f;
+    f.id = (int)mesh.faces.size();
+    f.vIndices = {base, base + 1, base + 2, base + 3};
+    f.vtIndices.assign(4, -1);
+    f.vnIndices.assign(4, -1);
+    f.color[0] = r;
+    f.color[1] = g;
+    f.color[2] = bl;
+    mesh.faces.push_back(f);
+}
+
+// 用 6 个四边形拼一个长方体；法向朝外部。
+static void addBoxFaces(Model3D& mesh,
+                        float x0, float x1,
+                        float y0, float y1,
+                        float z0, float z1,
+                        float r, float g, float bl) {
+    addQuadFace(mesh, {x0, y1, z0}, {x1, y1, z0}, {x1, y1, z1}, {x0, y1, z1},
+                0, 1, 0, r, g, bl);
+    addQuadFace(mesh, {x0, y0, z0}, {x1, y0, z0}, {x1, y0, z1}, {x0, y0, z1},
+                0, -1, 0, r, g, bl);
+    addQuadFace(mesh, {x0, y0, z0}, {x1, y0, z0}, {x1, y1, z0}, {x0, y1, z0},
+                0, 0, -1, r, g, bl);
+    addQuadFace(mesh, {x0, y0, z1}, {x1, y0, z1}, {x1, y1, z1}, {x0, y1, z1},
+                0, 0, 1, r, g, bl);
+    addQuadFace(mesh, {x0, y0, z0}, {x0, y0, z1}, {x0, y1, z1}, {x0, y1, z0},
+                -1, 0, 0, r, g, bl);
+    addQuadFace(mesh, {x1, y0, z0}, {x1, y0, z1}, {x1, y1, z1}, {x1, y1, z0},
+                1, 0, 0, r, g, bl);
+}
+
+// 房间盒体：x∈[0,7]，z∈[0,4]，y∈[0,2.8]，法向朝内。
+// 格线调试图时暂时不生成顶面，方便从上方检查 7×4 格子。
+static void buildRoomBox(Model3D& room) {
+    room = Model3D();
+    const float W = ROOM_W;
+    const float D = ROOM_D;
+    const float H = ROOM_H;
+    const float floorC[3] = {0.18f, 0.14f, 0.10f};
+    const float wallC[3]  = {0.27f, 0.30f, 0.25f};
+    const float ceilC[3]  = {0.12f, 0.12f, 0.10f};
+
+    addQuadFace(room, {0, 0, 0}, {W, 0, 0}, {W, 0, D}, {0, 0, D},
+                0, 1, 0, floorC[0], floorC[1], floorC[2]);
+    addQuadFace(room, {0, 0, 0}, {W, 0, 0}, {W, H, 0}, {0, H, 0},
+                0, 0, 1, wallC[0], wallC[1], wallC[2]);
+    addQuadFace(room, {0, 0, D}, {W, 0, D}, {W, H, D}, {0, H, D},
+                0, 0, -1, wallC[0], wallC[1], wallC[2]);
+    addQuadFace(room, {0, 0, 0}, {0, 0, D}, {0, H, D}, {0, H, 0},
+                1, 0, 0, wallC[0], wallC[1], wallC[2]);
+    addQuadFace(room, {W, 0, 0}, {W, 0, D}, {W, H, D}, {W, H, 0},
+                -1, 0, 0, wallC[0], wallC[1], wallC[2]);
+    if (!g_gridView) {
+        addQuadFace(room, {0, H, 0}, {W, H, 0}, {W, H, D}, {0, H, D},
+                    0, -1, 0, ceilC[0], ceilC[1], ceilC[2]);
+    }
+    room.outwardNormals = true;
+}
+
+// 地面 7×4 格：把 13 条线段变成贴地的薄四边形，不用纹理。
+static void buildGridGeometry(Model3D& grid) {
+    grid = Model3D();
+    std::vector<GridSegment> segs;
+    buildGridSegments(segs);
+    const float halfW = 0.025f * CELL_SIZE;
+    const float y = 0.015f * CELL_SIZE;
+    const float lineC[3] = {0.85f, 0.68f, 0.35f};
+
+    for (const GridSegment& s : segs) {
+        float x1 = s.x1 * CELL_SIZE, x2 = s.x2 * CELL_SIZE;
+        float z1 = s.z1 * CELL_SIZE, z2 = s.z2 * CELL_SIZE;
+        if (s.x1 == s.x2) {
+            addQuadFace(grid,
+                        {x1 - halfW, y, z1}, {x1 + halfW, y, z1},
+                        {x1 + halfW, y, z2}, {x1 - halfW, y, z2},
+                        0, 1, 0, lineC[0], lineC[1], lineC[2]);
+        } else {
+            addQuadFace(grid,
+                        {x1, y, z1 - halfW}, {x2, y, z1 - halfW},
+                        {x2, y, z1 + halfW}, {x1, y, z1 + halfW},
+                        0, 1, 0, lineC[0], lineC[1], lineC[2]);
+        }
+    }
+    grid.outwardNormals = true;
+}
+
+// 3×2 的粗桌面 + 四条腿；坐标对应地图上的 3×2 格。
+static void buildTable(Model3D& table) {
+    table = Model3D();
+    const float x0 = 1.0f * CELL_SIZE, x1 = 4.0f * CELL_SIZE;
+    const float z0 = 1.0f * CELL_SIZE, z1 = 3.0f * CELL_SIZE;
+    // 人物尺度不变：只放大桌子长宽，桌高保持 1.125。
+    const float top = 1.125f;
+    const float thickness = 0.12f;
+    const float legH = top - thickness;
+    const float legW = 0.18f;
+    const float topC[3] = {0.34f, 0.24f, 0.16f};
+    const float legC[3] = {0.22f, 0.16f, 0.11f};
+
+    addBoxFaces(table, x0, x1, top - thickness, top, z0, z1,
+                topC[0], topC[1], topC[2]);
+
+    float lx[2] = {x0 + 0.24f, x1 - 0.24f};
+    float lz[2] = {z0 + 0.24f, z1 - 0.24f};
+    for (int ix = 0; ix < 2; ++ix) {
+        for (int iz = 0; iz < 2; ++iz) {
+            addBoxFaces(table, lx[ix] - legW * 0.5f, lx[ix] + legW * 0.5f,
+                        0.0f, legH,
+                        lz[iz] - legW * 0.5f, lz[iz] + legW * 0.5f,
+                        legC[0], legC[1], legC[2]);
+        }
+    }
+    table.outwardNormals = true;
+}
+
+static void resetPlayerCamera();
+
+// 羊皮纸：暂时只是一块浅色平面，纹理后续再接。
+static void buildParchment(Model3D& parchment) {
+    parchment = Model3D();
+    addQuadFace(parchment,
+                {1.70f * CELL_SIZE, 1.143f, 1.45f * CELL_SIZE},
+                {3.30f * CELL_SIZE, 1.143f, 1.45f * CELL_SIZE},
+                {3.30f * CELL_SIZE, 1.143f, 2.55f * CELL_SIZE},
+                {1.70f * CELL_SIZE, 1.143f, 2.55f * CELL_SIZE},
+                0, 1, 0, 0.82f, 0.74f, 0.58f);
+    parchment.outwardNormals = true;
+}
+
+static void initCabinScene() {
+    buildRoomBox(g_roomMesh);
+    buildGridGeometry(g_gridMesh);
+    buildTable(g_tableMesh);
+    buildParchment(g_parchmentMesh);
+    g_scene.clear();
+
+    SceneObject room;
+    room.mesh = g_roomMesh;
+    room.model = matIdentity();
+    g_scene.push_back(room);
+
+    SceneObject grid;
+    grid.mesh = g_gridMesh;
+    grid.model = matIdentity();
+    g_scene.push_back(grid);
+
+    SceneObject table;
+    table.mesh = g_tableMesh;
+    table.model = matIdentity();
+    g_scene.push_back(table);
+
+    SceneObject parchment;
+    parchment.mesh = g_parchmentMesh;
+    parchment.model = matIdentity();
+    g_scene.push_back(parchment);
+
+    // P2 离桌子南边约 0.8 单位，近裁面需要调小，否则桌子前缘会被切掉。
+    g_nearZ = 0.1f;
+    resetPlayerCamera();
+
+    // 这一阶段先只看几何：不启用纹理、光照、阴影和反射。
+    g_lightingOn = false;
+    g_shadowOn = false;
+    g_reflectionOn = false;
+    g_textureOn = false;
+    g_shadowDebug = false;
+}
+
+// 根据当前眼位和 yaw/pitch 构造视点矩阵；eye.y 由模式决定。
+static Matrix4 buildPlayerView() {
+    float cp = std::cos(g_player.pitch);
+    Vec3 forward = {
+        std::sin(g_player.yaw) * cp,
+        std::sin(g_player.pitch),
+        -std::cos(g_player.yaw) * cp
+    };
+    Vec3 target = {
+        g_player.eye.x + forward.x * 2.0f,
+        g_player.eye.y + forward.y * 2.0f,
+        g_player.eye.z + forward.z * 2.0f
+    };
+    Vec3 up = {0.0f, 1.0f, 0.0f};
+    return buildLookAt(g_player.eye, target, up);
+}
+
+static void resetPlayerCamera() {
+    g_tween.active = false;
+    g_player.eye = {2.5f * CELL_SIZE,
+                    g_moveMode == MOVE_GRID ? GRID_EYE_HEIGHT : FREE_EYE_HEIGHT,
+                    3.5f * CELL_SIZE};  // P2
+    g_player.yaw = 0.0f;
+    g_player.pitch = (g_moveMode == MOVE_GRID) ? 0.0f : -0.30f;
+    for (int i = 0; i < 256; ++i) g_moveKeys[i] = false;
+    for (int i = 0; i < 4; ++i) g_arrowKeys[i] = false;
+    g_mouseTurnAccum = 0.0f;
+}
+
+// 地面可行走判定：半径 r 的圆不碰墙和桌子。
+static bool canStand(float x, float z) {
+    const float r = PLAYER_RADIUS;
+    if (x < r || x > ROOM_W - r || z < r || z > ROOM_D - r) return false;
+
+    // 桌子占 x∈[1,4]、z∈[1,3]，按相机半径向外扩一圈。
+    if (x > 1.0f * CELL_SIZE - r && x < 4.0f * CELL_SIZE + r &&
+        z > 1.0f * CELL_SIZE - r && z < 3.0f * CELL_SIZE + r) return false;
+    return true;
+}
+
+// 每帧更新：WASD 平移，方向键转向；eye.y 永远固定。
+static void updatePlayer(float dt) {
+    const float moveSpeed = 2.7f;  // 人物尺度不变，移动速度也不跟着格子放大
+    const float turnSpeed = 1.4f;
+
+    // 格点模式的视角只按 90° 档位平滑切换，由方向键触发；这里不连续转。
+    if (g_moveMode == MOVE_GRID) {
+        g_player.pitch = 0.0f;
+        g_player.eye.y = GRID_EYE_HEIGHT;
+        return;
+    }
+
+    // 鼠标只负责俯仰；yaw 由 A/D 或左右方向键控制，角色和视角共用同一个 yaw。
+    float turn = (g_moveKeys['d'] ? 1.0f : 0.0f) -
+                 (g_moveKeys['a'] ? 1.0f : 0.0f) +
+                 (g_arrowKeys[1] ? 1.0f : 0.0f) -
+                 (g_arrowKeys[0] ? 1.0f : 0.0f);
+    g_player.yaw += turn * turnSpeed * dt;
+
+    float fwd = (g_moveKeys['w'] ? 1.0f : 0.0f) -
+                (g_moveKeys['s'] ? 1.0f : 0.0f) +
+                (g_arrowKeys[2] ? 1.0f : 0.0f) -
+                (g_arrowKeys[3] ? 1.0f : 0.0f);
+    float dx = std::sin(g_player.yaw) * fwd * moveSpeed * dt;
+    float dz = -std::cos(g_player.yaw) * fwd * moveSpeed * dt;
+
+    float nx = g_player.eye.x + dx;
+    float nz = g_player.eye.z + dz;
+    if (canStand(nx, g_player.eye.z)) g_player.eye.x = nx;
+    if (canStand(g_player.eye.x, nz)) g_player.eye.z = nz;
+    g_player.eye.y = FREE_EYE_HEIGHT;
+}
+
+// 找离 (x,z) 最近的可行走格点中心。
+static void nearestWalkableCell(float x, float z, float& tx, float& tz) {
+    int cx = (int)std::floor(x / CELL_SIZE);
+    int cz = (int)std::floor(z / CELL_SIZE);
+    if (cx < 0) cx = 0;
+    if (cx > 6) cx = 6;
+    if (cz < 0) cz = 0;
+    if (cz > 3) cz = 3;
+
+    tx = (cx + 0.5f) * CELL_SIZE;
+    tz = (cz + 0.5f) * CELL_SIZE;
+    if (canStand(tx, tz)) return;
+
+    float bestD = 1e30f;
+    for (int r = 0; r < 4; ++r) {
+        for (int c = 0; c < 7; ++c) {
+            float px = (c + 0.5f) * CELL_SIZE;
+            float pz = (r + 0.5f) * CELL_SIZE;
+            if (!canStand(px, pz)) continue;
+            float dx = px - x;
+            float dz = pz - z;
+            float d = dx * dx + dz * dz;
+            if (d < bestD) {
+                bestD = d;
+                tx = px;
+                tz = pz;
+            }
+        }
+    }
+}
+
+static void startCameraTween(const Vec3& toEye, float toYaw, float toPitch, float duration) {
+    g_tween.active = true;
+    g_tween.t = 0.0f;
+    g_tween.duration = duration;
+    g_tween.fromEye = g_player.eye;
+    g_tween.toEye = toEye;
+    g_tween.fromYaw = g_player.yaw;
+    g_tween.toYaw = toYaw;
+    g_tween.fromPitch = g_player.pitch;
+    g_tween.toPitch = toPitch;
+}
+
+static void updateCameraTween(float dt) {
+    if (!g_tween.active) return;
+    g_tween.t += dt;
+    float u = g_tween.duration > 0.0f ? g_tween.t / g_tween.duration : 1.0f;
+    if (u > 1.0f) u = 1.0f;
+    // 先慢后快再慢：smootherstep，起止速度都为 0。
+    float s = u * u * u * (u * (u * 6.0f - 15.0f) + 10.0f);
+
+    g_player.eye.x = g_tween.fromEye.x + (g_tween.toEye.x - g_tween.fromEye.x) * s;
+    g_player.eye.y = g_tween.fromEye.y + (g_tween.toEye.y - g_tween.fromEye.y) * s;
+    g_player.eye.z = g_tween.fromEye.z + (g_tween.toEye.z - g_tween.fromEye.z) * s;
+    g_player.yaw = g_tween.fromYaw + (g_tween.toYaw - g_tween.fromYaw) * s;
+    g_player.pitch = g_tween.fromPitch + (g_tween.toPitch - g_tween.fromPitch) * s;
+
+    if (u >= 1.0f) {
+        g_player.eye = g_tween.toEye;
+        g_player.yaw = g_tween.toYaw;
+        g_player.pitch = g_tween.toPitch;
+        g_tween.active = false;
+    }
+}
+
+static void nearestCardinal(float vx, float vz, int& dx, int& dz) {
+    if (std::fabs(vx) >= std::fabs(vz)) {
+        dx = vx >= 0.0f ? 1 : -1;
+        dz = 0;
+    } else {
+        dx = 0;
+        dz = vz >= 0.0f ? 1 : -1;
+    }
+}
+
+// 格点模式：按一次移动一格；移动方向取当前朝向的最近四方向，但不硬切视角。
+static void stepGrid(int dir) {
+    if (g_moveMode != MOVE_GRID || g_tween.active) return;
+
+    float fx = std::sin(g_player.yaw), fz = -std::cos(g_player.yaw);
+    int sx = 0, sz = 0;
+    nearestCardinal(fx * dir, fz * dir, sx, sz);
+
+    int cx = (int)std::floor(g_player.eye.x / CELL_SIZE);
+    int cz = (int)std::floor(g_player.eye.z / CELL_SIZE);
+    int nx = cx + sx;
+    int nz = cz + sz;
+    if (nx < 0 || nx > 6 || nz < 0 || nz > 3) return;
+
+    float tx = (nx + 0.5f) * CELL_SIZE;
+    float tz = (nz + 0.5f) * CELL_SIZE;
+    if (!canStand(tx, tz)) return;
+    startCameraTween({tx, GRID_EYE_HEIGHT, tz}, g_player.yaw, 0.0f, STEP_TWEEN_TIME);
+}
+
+static float nearestQuadrantYaw(float yaw) {
+    return std::round(yaw / HALF_PI) * HALF_PI;
+}
+
+// 格点模式：朝下一个 90° 方向平滑转动。
+static void startGridTurn(int dir) {
+    if (g_moveMode != MOVE_GRID || g_tween.active) return;
+    startCameraTween(g_player.eye,
+                     nearestQuadrantYaw(g_player.yaw) + dir * HALF_PI,
+                     0.0f, TURN_TWEEN_TIME);
+}
+
+static void toggleMoveMode() {
+    if (g_tween.active) return;
+    if (g_moveMode == MOVE_FREE) {
+        g_moveMode = MOVE_GRID;
+        float tx = 0.0f, tz = 0.0f;
+        nearestWalkableCell(g_player.eye.x, g_player.eye.z, tx, tz);
+        startCameraTween({tx, GRID_EYE_HEIGHT, tz},
+                         nearestQuadrantYaw(g_player.yaw), 0.0f, MODE_TWEEN_TIME);
+    } else {
+        g_moveMode = MOVE_FREE;
+        startCameraTween({g_player.eye.x, FREE_EYE_HEIGHT, g_player.eye.z},
+                         g_player.yaw, 0.0f, MODE_TWEEN_TIME);
+    }
+    for (int i = 0; i < 256; ++i) g_moveKeys[i] = false;
+    for (int i = 0; i < 4; ++i) g_arrowKeys[i] = false;
+    g_mouseTurnAccum = 0.0f;
+    std::printf("[模式] %s\n", g_moveMode == MOVE_FREE ? "自由" : "格点");
+}
+
+// 调试图：从房间上方看地板格子；只用于检查，不是最终机位。
+static Matrix4 buildGridView() {
+    Vec3 eye = {ROOM_W * 0.5f, ROOM_W * 1.2f, ROOM_D * 0.5f};
+    Vec3 target = {ROOM_W * 0.5f, 0.0f, ROOM_D * 0.5f};
+    Vec3 up = {0.0f, 0.0f, -1.0f};
+    return buildLookAt(eye, target, up);
+}
+
+//---------------------------------------------------------------------------
+// 自己建的场景物体：蓝色球 + 橙色三角
+//---------------------------------------------------------------------------
+//---------------------------------------------------------------------------
+// 载入船模型：OBJ → 居中 → 缩放到场景 → 底部贴地
+//---------------------------------------------------------------------------
+static void loadBoat() {
+    ObjLoadReport rep;
+    const char* candidates[] = {
+        "assets/lilboatnowater.obj",
+        "lilboatnowater.obj",
+        "Lesson12/lilboatnowater.obj",
+        "../Lesson12/lilboatnowater.obj"
+    };
+    bool ok = false;
+    std::string used;
+    for (const char* c : candidates) {
+        g_objMesh = Model3D();
+        if (loadObjFile(c, g_objMesh, rep)) { ok = true; used = c; break; }
+    }
+    if (!ok) {
+        std::printf("[OBJ] 船加载失败：%s\n", rep.error.c_str());
+        g_objReady = false;
+        return;
+    }
+
+    // 包围盒：先把 x/z 居中，再把最低点放到 y=-1，缩放到约 3.5 长
+    float minX = 1e30f, maxX = -1e30f;
+    float minY = 1e30f, maxY = -1e30f;
+    float minZ = 1e30f, maxZ = -1e30f;
+    for (const auto& p : g_objMesh.vertices) {
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
+        if (p.z < minZ) minZ = p.z;
+        if (p.z > maxZ) maxZ = p.z;
+    }
+    float cx = 0.5f * (minX + maxX);
+    float cz = 0.5f * (minZ + maxZ);
+    float scale = 0.85f;
+    for (auto& p : g_objMesh.vertices) {
+        p.x = (p.x - cx) * scale;
+        p.y = (p.y - minY) * scale - 1.0f;
+        p.z = (p.z - cz) * scale;
+    }
+
+    // 先统一一个材质色；MTL 颜色后续再加
+    for (auto& f : g_objMesh.faces) {
+        f.color[0] = 0.78f;
+        f.color[1] = 0.62f;
+        f.color[2] = 0.45f;
+    }
+    g_objMesh.outwardNormals = true;
+    g_objReady = true;
+    std::printf("[OBJ] %s: %d 顶点, %d 面, bbox %.2f x %.2f x %.2f\n",
+                used.c_str(), (int)g_objMesh.vertices.size(),
+                (int)g_objMesh.faces.size(),
+                maxX - minX, maxY - minY, maxZ - minZ);
+}
+
+//---------------------------------------------------------------------------
+// 纹理：两张图，地面棋盘格 + 环的橙蓝条纹
+//---------------------------------------------------------------------------
+static bool loadTextureAt(const char* name, Texture& tex) {
+    const char* dirs[] = {"assets/", "", "Lesson11/", "../Lesson11/"};
+    std::string err;
+    for (const char* d : dirs) {
+        std::string path = std::string(d) + name;
+        if (loadPPM(path.c_str(), tex, err)) return true;
+    }
+    std::printf("[tex] %s 加载失败：%s\n", name, err.c_str());
+    return false;
+}
+
+static void loadTextures() {
+    bool a = loadTextureAt("tex_checker.ppm", g_texChecker);
+    bool b = loadTextureAt("tex_blue.ppm", g_texTorus);
+    std::printf("[tex] checker=%dx%d blue=%dx%d\n",
+                g_texChecker.w, g_texChecker.h, g_texTorus.w, g_texTorus.h);
+    if (!a && !b) g_textureOn = false;
+}
+
+//---------------------------------------------------------------------------
+// 投影 + 填充/画边
+//---------------------------------------------------------------------------
+static void drawProjectedPolygon(const my_homogeneous_point* poly, int n,
+                                 const float color[3]) {
+    if (n < 3 || n > MAX_POLY_VERTS) return;
+
+    my_homogeneous_point proj[MAX_POLY_VERTS];
+    for (int i = 0; i < n; ++i) {
+        proj[i] = projectPoint(poly[i], usePerspective, PROJ_D, ORTHO_HALF, ORTHO_HALF);
+    }
+
+    // 显示前 sRGB 编码；光照/纹理都在线性空间
+    int r = toSRGB8(color[0]);
+    int g = toSRGB8(color[1]);
+    int b = toSRGB8(color[2]);
+
+    if (fillMode) {
+        ScreenVert sv[MAX_POLY_VERTS];
+        for (int i = 0; i < n; ++i) {
+            sv[i].x = proj[i].x * SCREEN_SCALE;
+            sv[i].y = proj[i].y * SCREEN_SCALE;
+            sv[i].depth = proj[i].z;
+        }
+        fillPolygonET(sv, n, r, g, b);
+    } else {
+        for (int i = 0; i < n; ++i) {
+            int j = (i + 1) % n;
+            drawLine2D((int)std::lround(proj[i].x * SCREEN_SCALE),
+                       (int)std::lround(proj[i].y * SCREEN_SCALE), proj[i].z,
+                       (int)std::lround(proj[j].x * SCREEN_SCALE),
+                       (int)std::lround(proj[j].y * SCREEN_SCALE), proj[j].z,
+                       r, g, b);
+        }
+    }
+}
+
+//---------------------------------------------------------------------------
+// 光源位置 / shadow map
+//---------------------------------------------------------------------------
+// 光源绕世界原点公转；yaw/pitch/radius 与 buildOrbitView 用同一套公式。
+static Vec3 lightWorldPos() {
+    Vec3 p;
+    p.x = g_lightRadius * std::sin(g_lightYaw) * std::cos(g_lightPitch);
+    p.y = g_lightRadius * std::sin(g_lightPitch);
+    p.z = g_lightRadius * std::cos(g_lightYaw) * std::cos(g_lightPitch);
+    return p;
+}
+
+static Vec3 light2WorldPos() {
+    Vec3 p;
+    p.x = g_light2Radius * std::sin(g_light2Yaw) * std::cos(g_light2Pitch);
+    p.y = g_light2Radius * std::sin(g_light2Pitch);
+    p.z = g_light2Radius * std::cos(g_light2Yaw) * std::cos(g_light2Pitch);
+    return p;
+}
+
+// 相机片元 P_view → 光源空间 → 和 shadow map 的最近深度比较。
+// D_frag > D_map + bias 说明从光源看，P 前面还有东西挡着。
+static bool shadowMapTest(const Vec3& Pview, const std::vector<float>& shadowMap,
+                          const Matrix4& camToLight) {
+    if (shadowMap.empty()) return false;
+
+    my_homogeneous_point pv(Pview.x, Pview.y, Pview.z, 1);
+    my_homogeneous_point pl = applyMatrix4(camToLight, pv);
+    if (pl.z >= -0.05f) return false;          // 在光源后面
+
+    my_homogeneous_point pr = projectPoint(pl, true, LIGHT_PROJ_D, 1.0f, 1.0f);
+    if (pr.x < -1.0f || pr.x > 1.0f || pr.y < -1.0f || pr.y > 1.0f) return false;
+
+    int sx = (int)((pr.x * 0.5f + 0.5f) * (SHADOW_SIZE - 1));
+    int sy = (int)((pr.y * 0.5f + 0.5f) * (SHADOW_SIZE - 1));
+    if (sx < 0) sx = 0; if (sx >= SHADOW_SIZE) sx = SHADOW_SIZE - 1;
+    if (sy < 0) sy = 0; if (sy >= SHADOW_SIZE) sy = SHADOW_SIZE - 1;
+
+    float dFrag = -pl.z;
+    float dMap = shadowMap[(size_t)sy * SHADOW_SIZE + sx];
+    return dFrag > dMap + SHADOW_BIAS;
+}
+
+// 光源 pass：只写深度，不写颜色。
+// 每个三角形投影到光源屏幕，用重心坐标逐像素插值 D；
+// 不剔除背面，因为作业要求“两侧均可挡光”。
+static void buildShadowMap(const Model3D& mesh, const Matrix4& M,
+                           const Matrix4& lightView, std::vector<float>& shadowMap) {
+    shadowMap.assign((size_t)SHADOW_SIZE * SHADOW_SIZE, 1e30f);
+    if (mesh.vertices.empty() || mesh.faces.empty()) return;
+
+    std::vector<my_homogeneous_point> world = applyModelTransform(mesh.vertices, M);
+    std::vector<my_homogeneous_point> lview = applyViewTransform(world, lightView);
+    std::vector<my_homogeneous_point> proj(lview.size());
+    for (size_t i = 0; i < lview.size(); ++i) {
+        proj[i] = projectPoint(lview[i], true, LIGHT_PROJ_D, 1.0f, 1.0f);
+    }
+
+    for (const Face& f : mesh.faces) {
+        int n = (int)f.vIndices.size();
+        if (n < 3) continue;
+        for (int j = 1; j + 1 < n; ++j) {
+            int i0 = f.vIndices[0];
+            int i1 = f.vIndices[(size_t)j];
+            int i2 = f.vIndices[(size_t)j + 1];
+            if (lview[i0].z >= -0.05f || lview[i1].z >= -0.05f ||
+                lview[i2].z >= -0.05f) continue;   // 光源近平面后面，跳过
+
+            float x0 = (proj[i0].x * 0.5f + 0.5f) * (SHADOW_SIZE - 1);
+            float y0 = (proj[i0].y * 0.5f + 0.5f) * (SHADOW_SIZE - 1);
+            float x1 = (proj[i1].x * 0.5f + 0.5f) * (SHADOW_SIZE - 1);
+            float y1 = (proj[i1].y * 0.5f + 0.5f) * (SHADOW_SIZE - 1);
+            float x2 = (proj[i2].x * 0.5f + 0.5f) * (SHADOW_SIZE - 1);
+            float y2 = (proj[i2].y * 0.5f + 0.5f) * (SHADOW_SIZE - 1);
+
+            float area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);
+            if (std::fabs(area) < 1e-6f) continue;
+            if (area < 0.0f) { std::swap(x1, x2); std::swap(y1, y2);
+                               std::swap(i1, i2); area = -area; }
+
+            int ix0 = (int)std::floor(std::min(std::min(x0, x1), x2));
+            int ix1 = (int)std::ceil (std::max(std::max(x0, x1), x2));
+            int iy0 = (int)std::floor(std::min(std::min(y0, y1), y2));
+            int iy1 = (int)std::ceil (std::max(std::max(y0, y1), y2));
+            if (ix0 < 0) ix0 = 0; if (ix1 >= SHADOW_SIZE) ix1 = SHADOW_SIZE - 1;
+            if (iy0 < 0) iy0 = 0; if (iy1 >= SHADOW_SIZE) iy1 = SHADOW_SIZE - 1;
+
+            float d0 = -lview[i0].z, d1 = -lview[i1].z, d2 = -lview[i2].z;
+            float q0 = proj[i0].z, q1 = proj[i1].z, q2 = proj[i2].z;
+
+            for (int y = iy0; y <= iy1; ++y) {
+                for (int x = ix0; x <= ix1; ++x) {
+                    float px = x + 0.5f, py = y + 0.5f;
+                    float w0 = ((x1 - px) * (y2 - py) - (y1 - py) * (x2 - px)) / area;
+                    float w1 = ((x2 - px) * (y0 - py) - (y2 - py) * (x0 - px)) / area;
+                    float w2 = 1.0f - w0 - w1;
+                    if (w0 < -RASTER_EDGE_EPS || w1 < -RASTER_EDGE_EPS ||
+                        w2 < -RASTER_EDGE_EPS) continue;
+
+                    float q = w0 * q0 + w1 * q1 + w2 * q2;
+                    if (q <= 1e-12f) continue;
+                    float d = (w0 * d0 * q0 + w1 * d1 * q1 + w2 * d2 * q2) / q;
+                    size_t idx = (size_t)y * SHADOW_SIZE + x;
+                    if (d < shadowMap[idx]) shadowMap[idx] = d;
+                }
+            }
+        }
+    }
+}
+
+//---------------------------------------------------------------------------
+// 全局光照：完整船三角形列表 + 一次镜面反射
+//---------------------------------------------------------------------------
+static void buildReflectionTris(const Model3D& mesh, const Matrix4& M, const Matrix4& V) {
+    g_sceneTris.clear();
+    if (mesh.vertices.empty()) return;
+
+    std::vector<my_homogeneous_point> world = applyModelTransform(mesh.vertices, M);
+    std::vector<my_homogeneous_point> view = applyViewTransform(world, V);
+    std::vector<my_homogeneous_point> viewN(mesh.vertices.size(),
+                                            my_homogeneous_point(0, 0, 1, 0));
+    for (size_t i = 0; i < mesh.vertices.size(); ++i) {
+        Vec3 nm = {mesh.normals[i].x, mesh.normals[i].y, mesh.normals[i].z};
+        Vec3 nv = normalToView(nm, M, V);
+        viewN[i] = my_homogeneous_point(nv.x, nv.y, nv.z, 0);
+    }
+
+    for (const Face& f : mesh.faces) {
+        int n = (int)f.vIndices.size();
+        if (n < 3) continue;
+        for (int j = 1; j + 1 < n; ++j) {
+            int i0 = f.vIndices[0];
+            int i1 = f.vIndices[(size_t)j];
+            int i2 = f.vIndices[(size_t)j + 1];
+            SceneTri t;
+            t.a = {view[(size_t)i0].x, view[(size_t)i0].y, view[(size_t)i0].z};
+            t.b = {view[(size_t)i1].x, view[(size_t)i1].y, view[(size_t)i1].z};
+            t.c = {view[(size_t)i2].x, view[(size_t)i2].y, view[(size_t)i2].z};
+            t.na = {viewN[(size_t)i0].x, viewN[(size_t)i0].y, viewN[(size_t)i0].z};
+            t.nb = {viewN[(size_t)i1].x, viewN[(size_t)i1].y, viewN[(size_t)i1].z};
+            t.nc = {viewN[(size_t)i2].x, viewN[(size_t)i2].y, viewN[(size_t)i2].z};
+            t.kd[0] = f.color[0];
+            t.kd[1] = f.color[1];
+            t.kd[2] = f.color[2];
+            g_sceneTris.push_back(t);
+        }
+    }
+}
+
+// Möller–Trumbore：返回最近 t、重心 u/v（三角形内 u,v>=0，u+v<=1）
+static bool rayTriangle(const Vec3& o, const Vec3& d,
+                        const Vec3& a, const Vec3& b, const Vec3& c,
+                        float& t, float& u, float& v) {
+    Vec3 e1 = vecSub(b, a);
+    Vec3 e2 = vecSub(c, a);
+    Vec3 h = vecCross(d, e2);
+    float det = e1.x * h.x + e1.y * h.y + e1.z * h.z;
+    if (std::fabs(det) < 1e-8f) return false;
+    float inv = 1.0f / det;
+    Vec3 s = vecSub(o, a);
+    u = inv * (s.x * h.x + s.y * h.y + s.z * h.z);
+    if (u < 0.0f || u > 1.0f) return false;
+    Vec3 q = vecCross(s, e1);
+    v = inv * (d.x * q.x + d.y * q.y + d.z * q.z);
+    if (v < 0.0f || u + v > 1.0f) return false;
+    t = inv * (e2.x * q.x + e2.y * q.y + e2.z * q.z);
+    return t > 1e-3f;
+}
+
+// 反射命中点的局部着色：两盏灯直接光，不再递归反射
+static void shadeHit(const Vec3& P, const Vec3& N, const float kd[3], float c[3]) {
+    float ca[3];
+    shadeAmbient(LIGHT_IA, MAT_KA, ca);
+    for (int q = 0; q < 3; ++q) c[q] = ca[q];
+
+    Vec3 Vv = vecNormalize({-P.x, -P.y, -P.z});
+    Vec3 lps[2] = {g_lightPosView, g_light2PosView};
+    const float* ils[2] = {g_lightIl, g_light2Il};
+    for (int i = 0; i < 2; ++i) {
+        Vec3 L = vecNormalize(vecSub(lps[i], P));
+        float cd[3], cs[3];
+        shadeDiffuse(N, L, ils[i], kd, cd);
+        shadeSpecular(N, L, Vv, ils[i], MAT_KS, MAT_SHININESS, cs);
+        for (int q = 0; q < 3; ++q) c[q] += cd[q] + cs[q];
+    }
+}
+
+// 从地面 P 沿反射方向 R 找最近船三角形，返回命中点颜色
+static bool reflectionColor(const Vec3& P, const Vec3& N, float out[3]) {
+    if (g_sceneTris.empty()) return false;
+    Vec3 I = vecNormalize(P);                    // 眼睛在原点，I = 眼睛→P
+    float dn = I.x * N.x + I.y * N.y + I.z * N.z;
+    Vec3 R = vecNormalize({I.x - 2.0f * dn * N.x,
+                           I.y - 2.0f * dn * N.y,
+                           I.z - 2.0f * dn * N.z});
+    Vec3 o = {P.x + 0.01f * R.x, P.y + 0.01f * R.y, P.z + 0.01f * R.z};
+
+    float bestT = 1e30f;
+    int best = -1;
+    float bu = 0.0f, bv = 0.0f;
+    for (int i = 0; i < (int)g_sceneTris.size(); ++i) {
+        const SceneTri& tr = g_sceneTris[(size_t)i];
+        float t, u, v;
+        if (rayTriangle(o, R, tr.a, tr.b, tr.c, t, u, v) && t < bestT) {
+            bestT = t; best = i; bu = u; bv = v;
+        }
+    }
+    if (best < 0) return false;
+
+    const SceneTri& tr = g_sceneTris[(size_t)best];
+    Vec3 H = {o.x + bestT * R.x, o.y + bestT * R.y, o.z + bestT * R.z};
+    float w = 1.0f - bu - bv;
+    Vec3 Nh = {w * tr.na.x + bu * tr.nb.x + bv * tr.nc.x,
+               w * tr.na.y + bu * tr.nb.y + bv * tr.nc.y,
+               w * tr.na.z + bu * tr.nb.z + bv * tr.nc.z};
+    Nh = vecNormalize(Nh);
+    shadeHit(H, Nh, tr.kd, out);
+    return true;
+}
+
+//---------------------------------------------------------------------------
+// 面渲染：M/V → 剔除 → 裁剪（位置+法向）→ 投影 → 顶点光照 → 平涂
+//---------------------------------------------------------------------------
+static void renderMeshObject(const Model3D& mesh, const Matrix4& M, const Matrix4& V,
+                             const std::vector<Plane>& frustum, bool receiveShadow,
+                             const Texture* tex, bool mirror) {
+    if (mesh.vertices.empty() || mesh.faces.empty()) return;
+
+    std::vector<my_homogeneous_point> world = applyModelTransform(mesh.vertices, M);
+    std::vector<my_homogeneous_point> view = applyViewTransform(world, V);
+
+    std::vector<my_homogeneous_point> viewN(mesh.vertices.size(),
+                                            my_homogeneous_point(0, 0, 1, 0));
+    if (mesh.normals.size() == mesh.vertices.size()) {
+        for (size_t i = 0; i < mesh.vertices.size(); ++i) {
+            Vec3 nm = {mesh.normals[i].x, mesh.normals[i].y, mesh.normals[i].z};
+            Vec3 nv = normalToView(nm, M, V);
+            viewN[i] = my_homogeneous_point(nv.x, nv.y, nv.z, 0);
+        }
+    }
+
+    const int NC = (int)frustum.size();
+    const int vertCount = (int)view.size();
+    std::vector<float> vd((size_t)vertCount * (size_t)NC);
+    for (int i = 0; i < vertCount; ++i) {
+        for (int c = 0; c < NC; ++c) {
+            vd[(size_t)i * (size_t)NC + (size_t)c] =
+                planeDistance(frustum[(size_t)c], view[(size_t)i]);
+        }
+    }
+
+    my_homogeneous_point facePts[MAX_POLY_VERTS];
+    VertexPN facePN[MAX_POLY_VERTS];
+    VertexPN pnA[MAX_POLY_VERTS];
+    VertexPN pnB[MAX_POLY_VERTS];
+    my_homogeneous_point drawPtsArr[MAX_POLY_VERTS];
+    my_homogeneous_point drawNormals[MAX_POLY_VERTS];
+    my_homogeneous_point drawUVs[MAX_POLY_VERTS];
+
+    int faceCount = (int)mesh.faces.size();
+    g_lastStats.facesTotal += faceCount;
+
+    for (int k = 0; k < faceCount; ++k) {
+        const Face& face = mesh.faces[(size_t)k];
+        int n = (int)face.vIndices.size();
+        if (n < 3 || n > MAX_POLY_VERTS) continue;
+
+        if (cullBackfaceOn &&
+            isBackface(view, face, usePerspective, mesh.outwardNormals)) {
+            ++g_lastStats.facesCulled;
+            continue;
+        }
+
+        bool allInside = true;
+        bool anyOutside = false;
+        Plane localPlanes[6];
+        int localCount = 0;
+
+        for (int c = 0; c < NC; ++c) {
+            float dmin = 1e30f, dmax = -1e30f;
+            for (int j = 0; j < n; ++j) {
+                float d = vd[(size_t)face.vIndices[(size_t)j] * (size_t)NC + (size_t)c];
+                if (d < dmin) dmin = d;
+                if (d > dmax) dmax = d;
+            }
+            if (dmax < 0.0f) { anyOutside = true; break; }
+            if (dmin < 0.0f) {
+                allInside = false;
+                if (localCount < 6) localPlanes[localCount++] = frustum[(size_t)c];
+            }
+        }
+
+        if (anyOutside) {
+            ++g_lastStats.facesOutside;
+            continue;
+        }
+
+        for (int j = 0; j < n; ++j) {
+            int idx = face.vIndices[(size_t)j];
+            facePts[j] = view[(size_t)idx];
+            facePN[j].p = facePts[j];
+            facePN[j].n = viewN[(size_t)idx];
+
+            my_homogeneous_point uv = {0, 0, 0, 0};
+            int ti = (j < (int)face.vtIndices.size()) ? face.vtIndices[(size_t)j] : -1;
+            if (ti >= 0 && ti < (int)mesh.uvs.size()) {
+                uv = mesh.uvs[(size_t)ti];
+            } else if (idx < (int)mesh.uvs.size()) {
+                uv = mesh.uvs[(size_t)idx];
+            }
+            facePN[j].uv = uv;
+        }
+
+        const my_homogeneous_point* drawPts = facePts;
+        int drawN = n;
+
+        if (!allInside) {
+            int m = 0;
+            const VertexPN* clipped = clipAgainstPlanesFastPN(
+                facePN, n, localPlanes, localCount, pnA, pnB,
+                MAX_POLY_VERTS, m);
+            if (!clipped || m < 3) {
+                ++g_lastStats.facesOutside;
+                continue;
+            }
+            for (int j = 0; j < m; ++j) {
+                drawPtsArr[j] = clipped[j].p;
+                drawNormals[j] = clipped[j].n;
+                drawUVs[j] = clipped[j].uv;
+            }
+            drawPts = drawPtsArr;
+            drawN = m;
+            ++g_lastStats.facesPartial;
+        }
+
+        // 面法向：Flat 用它算一次光；Gouraud 不用它
+        Vec3 faceN = {0.0f, 0.0f, 1.0f};
+        {
+            Vec3 p0 = {facePts[0].x, facePts[0].y, facePts[0].z};
+            Vec3 p1 = {facePts[1].x, facePts[1].y, facePts[1].z};
+            Vec3 p2 = {facePts[2].x, facePts[2].y, facePts[2].z};
+            faceN = vecNormalize(vecCross(vecSub(p1, p0), vecSub(p2, p0)));
+
+            // 面法向的绕序可能和顶点法向相反；Flat 和 Gouraud/Phong
+            // 必须用同一个朝向，否则同一块面颜色会对不上。
+            Vec3 avgN = {0.0f, 0.0f, 0.0f};
+            for (int j = 0; j < n; ++j) {
+                int idx = face.vIndices[(size_t)j];
+                avgN.x += viewN[(size_t)idx].x;
+                avgN.y += viewN[(size_t)idx].y;
+                avgN.z += viewN[(size_t)idx].z;
+            }
+            if (faceN.x * avgN.x + faceN.y * avgN.y + faceN.z * avgN.z < 0.0f) {
+                faceN.x = -faceN.x; faceN.y = -faceN.y; faceN.z = -faceN.z;
+            }
+            // 单三角形薄片没有“面内变化”，用顶点法向平均作为 Flat 的法向，
+            // 这样 Flat 和 Gouraud/Phong 对同一块纸片给出一致的颜色。
+            if (n == 3) faceN = vecNormalize(avgN);
+        }
+
+        // Flat 的代表点：原面顶点平均；裁剪出的子三角形仍用同一个颜色
+        Vec3 faceCenter = {0.0f, 0.0f, 0.0f};
+        for (int j = 0; j < n; ++j) {
+            faceCenter.x += facePts[j].x;
+            faceCenter.y += facePts[j].y;
+            faceCenter.z += facePts[j].z;
+        }
+        faceCenter.x /= (float)n;
+        faceCenter.y /= (float)n;
+        faceCenter.z /= (float)n;
+
+        // Flat 的纹理采样点：面中心 UV。整面只采一次，才符合“一面一色”。
+        my_homogeneous_point faceCenterUV = {0.0f, 0.0f, 0.0f, 0.0f};
+        for (int j = 0; j < n; ++j) {
+            faceCenterUV.x += facePN[j].uv.x;
+            faceCenterUV.y += facePN[j].uv.y;
+        }
+        faceCenterUV.x /= (float)n;
+        faceCenterUV.y /= (float)n;
+
+        // 统一的“某点光照”：Flat 用面中心+面法向，Gouraud 用各顶点。
+        // 抽成一个 lambda，保证三种着色用的是同一套 Phong 公式，只是求值点不同。
+        // uv 只在“纹理开”时使用：Kd' = Kd ⊙ T，且只乘漫反射，不乘环境光/高光。
+        auto shadePoint = [&](const Vec3& P, const Vec3& N,
+                              const my_homogeneous_point& uv, float c[3]) {
+            Vec3 Vv = vecNormalize({-P.x, -P.y, -P.z});
+            bool shadowed0 = receiveShadow && g_shadowOn &&
+                             shadowMapTest(P, g_shadowMap, g_cameraToLight);
+            bool shadowed1 = receiveShadow && g_shadowOn &&
+                             shadowMapTest(P, g_shadowMap2, g_light2CameraToLight);
+
+            float kd[3] = {face.color[0], face.color[1], face.color[2]};
+            if (g_textureOn && tex && tex->valid()) {
+                float t[3] = {1.0f, 1.0f, 1.0f};
+                if (g_bilinear) sampleBilinear(*tex, uv.x, uv.y, t);
+                else             sampleNearest(*tex, uv.x, uv.y, t);
+                kd[0] = face.color[0] * t[0];
+                kd[1] = face.color[1] * t[1];
+                kd[2] = face.color[2] * t[2];
+            }
+
+            if (!g_lightingOn) {
+                c[0] = kd[0]; c[1] = kd[1]; c[2] = kd[2];
+                return;
+            }
+            if (g_lightMode == 4) {
+                c[0] = c[1] = c[2] = 0.0f;
+                return;
+            }
+
+            float ca[3];
+            shadeAmbient(LIGHT_IA, MAT_KA, ca);
+            if (g_lightMode == 1) {
+                c[0] = ca[0]; c[1] = ca[1]; c[2] = ca[2];
+                return;
+            }
+            c[0] = (g_lightMode == 0) ? ca[0] : 0.0f;
+            c[1] = (g_lightMode == 0) ? ca[1] : 0.0f;
+            c[2] = (g_lightMode == 0) ? ca[2] : 0.0f;
+
+            // 两盏点光源求和；light0 查 shadow map，light1 暂时只算直接光
+            auto addLight = [&](const Vec3& lp, const float il[3], bool shadowed) {
+                if (shadowed) return;
+                Vec3 L = vecNormalize(vecSub(lp, P));
+                float cd[3], cs[3];
+                shadeDiffuse(N, L, il, kd, cd);
+                shadeSpecular(N, L, Vv, il, MAT_KS, MAT_SHININESS, cs);
+                for (int q = 0; q < 3; ++q) {
+                    if (g_lightMode == 0) c[q] += cd[q] + cs[q];
+                    else if (g_lightMode == 2) c[q] += cd[q];
+                    else if (g_lightMode == 3) c[q] += cs[q];
+                }
+            };
+            addLight(g_lightPosView, g_lightIl, shadowed0);
+            addLight(g_light2PosView, g_light2Il, shadowed1);
+
+            // 地面镜面：一次反射，命中颜色和本地颜色混合
+            if (mirror && g_reflectionOn) {
+                float rc[3];
+                if (reflectionColor(P, N, rc)) {
+                    for (int q = 0; q < 3; ++q) {
+                        c[q] = c[q] * (1.0f - REFLECTION_K) + rc[q] * REFLECTION_K;
+                    }
+                }
+            }
+        };
+
+        if (g_shadeMode == 0) {
+            // Flat：整个面只算一次光，所有子三角形同色。
+            // 颜色用“面法向 + 面中心”，不是把顶点颜色平均；否则就变成 Gouraud 了。
+            float flatColor[3];
+            shadePoint(faceCenter, faceN, faceCenterUV, flatColor);
+            drawProjectedPolygon(drawPts, drawN, flatColor);
+        } else if (g_shadeMode == 1) {
+            // Gouraud：先在裁剪后的每个顶点算颜色，再在三角形内部插值。
+            // 未裁剪用原顶点法向；裁剪过用 VertexPN 插值出的法向（同一个 t）。
+            float vColor[MAX_POLY_VERTS][3];
+            my_homogeneous_point vUV[MAX_POLY_VERTS];
+            for (int j = 0; j < drawN; ++j) {
+                Vec3 P = {drawPts[j].x, drawPts[j].y, drawPts[j].z};
+                Vec3 N;
+                if (allInside) {
+                    int idx = face.vIndices[(size_t)j];
+                    N = {viewN[(size_t)idx].x, viewN[(size_t)idx].y,
+                         viewN[(size_t)idx].z};
+                    vUV[j] = facePN[j].uv;
+                } else {
+                    N = {drawNormals[j].x, drawNormals[j].y, drawNormals[j].z};
+                    vUV[j] = drawUVs[j];
+                }
+                shadePoint(P, vecNormalize(N), vUV[j], vColor[j]);
+            }
+
+            // 投影后按扇形拆三角形；fillTriangleGouraud 内部做 q 和颜色透视修正
+            my_homogeneous_point proj[MAX_POLY_VERTS];
+            for (int j = 0; j < drawN; ++j) {
+                proj[j] = projectPoint(drawPts[j], usePerspective, PROJ_D,
+                                       ORTHO_HALF, ORTHO_HALF);
+            }
+            for (int j = 1; j + 1 < drawN; ++j) {
+                ScreenVertC a = {proj[0].x * SCREEN_SCALE,
+                                 proj[0].y * SCREEN_SCALE, proj[0].z,
+                                 vColor[0][0], vColor[0][1], vColor[0][2]};
+                ScreenVertC b = {proj[j].x * SCREEN_SCALE,
+                                 proj[j].y * SCREEN_SCALE, proj[j].z,
+                                 vColor[j][0], vColor[j][1], vColor[j][2]};
+                ScreenVertC c = {proj[j + 1].x * SCREEN_SCALE,
+                                 proj[j + 1].y * SCREEN_SCALE, proj[j + 1].z,
+                                 vColor[j + 1][0], vColor[j + 1][1],
+                                 vColor[j + 1][2]};
+                fillTriangleGouraud(a, b, c);
+            }
+        } else {
+            // Phong：顶点只准备 P/N/UV；片元插值后单位化 N、逐像素算光照。
+            // 和 Gouraud 的差别：这里没有“顶点颜色”，颜色是每个片元现算的。
+            my_homogeneous_point proj[MAX_POLY_VERTS];
+            ScreenVertPN sv[MAX_POLY_VERTS];
+            for (int j = 0; j < drawN; ++j) {
+                proj[j] = projectPoint(drawPts[j], usePerspective, PROJ_D,
+                                       ORTHO_HALF, ORTHO_HALF);
+                sv[j].x = proj[j].x * SCREEN_SCALE;
+                sv[j].y = proj[j].y * SCREEN_SCALE;
+                sv[j].q = proj[j].z;
+                sv[j].p = drawPts[j];
+                if (allInside) {
+                    int idx = face.vIndices[(size_t)j];
+                    sv[j].n = viewN[(size_t)idx];
+                    sv[j].uv = facePN[j].uv;
+                } else {
+                    sv[j].n = drawNormals[j];
+                    sv[j].uv = drawUVs[j];
+                }
+            }
+
+            // 片元回调：P/N/UV 已是透视插值结果；N 必须在这里单位化再光照。
+            // 阴影在 shadePoint 里查 shadow map（1024×1024），不再逐像素打测试线。
+            // 每帧先 buildShadowMap，这里只做一次深度比较 + bias。
+            auto phongShade = [&](const my_homogeneous_point& P,
+                                  const my_homogeneous_point& N,
+                                  const my_homogeneous_point& uv, float c[3]) {
+                Vec3 Pv = {P.x, P.y, P.z};
+                Vec3 Nv = vecNormalize({N.x, N.y, N.z});
+                shadePoint(Pv, Nv, uv, c);
+            };
+
+            for (int j = 1; j + 1 < drawN; ++j) {
+                fillTrianglePhong(sv[0], sv[j], sv[j + 1], phongShade);
+            }
+        }
+
+        ++g_lastStats.facesDrawn;
+    }
+}
+
+//---------------------------------------------------------------------------
+// 一帧
+//---------------------------------------------------------------------------
+static void renderScene() {
+    using Clock = std::chrono::high_resolution_clock;
+    Clock::time_point t0 = Clock::now();
+
+    for (int y = 0; y < WIN_H; ++y) {
+        for (int x = 0; x < WIN_W; ++x) {
+            depthBuffer[y][x] = DEPTH_CLEAR;
+            colorBuffer[y][x][0] = 235;
+            colorBuffer[y][x][1] = 235;
+            colorBuffer[y][x][2] = 235;
+        }
+    }
+
+    g_lastStats = FrameStats();
+
+    Matrix4 M = buildModelMatrix();
+    Matrix4 V = g_cabinMode
+        ? (g_gridView ? buildGridView() : buildPlayerView())
+        : buildOrbitView(camYaw, camPitch, camRadius, camTarget);
+
+    // 光源在世界空间公转；再乘 V 得到观察空间光位置，供着色使用。
+    g_lightWorld = lightWorldPos();
+    my_homogeneous_point lw(g_lightWorld.x, g_lightWorld.y, g_lightWorld.z, 1);
+    my_homogeneous_point lv = applyMatrix4(V, lw);
+    g_lightPosView = {lv.x, lv.y, lv.z};
+
+    g_light2World = light2WorldPos();
+    my_homogeneous_point lw2(g_light2World.x, g_light2World.y, g_light2World.z, 1);
+    my_homogeneous_point lv2 = applyMatrix4(V, lw2);
+    g_light2PosView = {lv2.x, lv2.y, lv2.z};
+
+    // 光源 view 和“相机 view → 光源 view”的变换，片元阴影比较用。
+    my_homogeneous_point origin(0, 0, 0, 1);
+    g_lightView = buildOrbitView(g_lightYaw, g_lightPitch, g_lightRadius, origin);
+    g_cameraToLight = matMultiply(g_lightView, matInverseRigid(V));
+
+    g_light2View = buildOrbitView(g_light2Yaw, g_light2Pitch, g_light2Radius, origin);
+    g_light2CameraToLight = matMultiply(g_light2View, matInverseRigid(V));
+
+    std::vector<Plane> frustum =
+        usePerspective
+            ? buildPerspectiveFrustum(g_nearZ, FAR_Z, TAN_HALF, 1.0f)
+            : buildParallelFrustum(g_nearZ, FAR_Z, ORTHO_HALF, ORTHO_HALF);
+
+    if (g_cabinMode) {
+        for (const auto& obj : g_scene) {
+            if (!obj.visible) continue;
+            renderMeshObject(obj.mesh, obj.model, V, frustum,
+                             obj.receiveShadow, obj.texture, obj.mirror);
+        }
+    } else if (g_objReady) {
+        // 两个 pass：光源 pass 只写深度；相机 pass 着色时查这张深度图。
+        // 阴影关掉时不必重建，直接跳过。
+        buildReflectionTris(g_objMesh, M, V);
+        if (g_shadowOn) {
+            buildShadowMap(g_objMesh, M, g_lightView, g_shadowMap);
+            buildShadowMap(g_objMesh, M, g_light2View, g_shadowMap2);
+        }
+
+        // 船先给材质色；地面棋盘格。纹理只乘漫反射 Kd。
+        renderMeshObject(g_objMesh, M, V, frustum, false, nullptr, false);
+        renderMeshObject(g_planeMesh, matIdentity(), V, frustum, true, &g_texChecker, true);
+    }
+
+    if (g_shadowDebug && !g_planeMesh.vertices.empty()) {
+        int best = 0;
+        float bestD = 1e30f;
+        for (int i = 0; i < (int)g_planeMesh.vertices.size(); ++i) {
+            const my_homogeneous_point& p = g_planeMesh.vertices[(size_t)i];
+            float d = p.x * p.x + p.y * p.y;
+            if (d < bestD) { bestD = d; best = i; }
+        }
+        my_homogeneous_point pv = applyMatrix4(V, g_planeMesh.vertices[(size_t)best]);
+        Vec3 P = {pv.x, pv.y, pv.z};
+        Vec3 N = {0, 0, 1};
+        Vec3 L = vecNormalize(vecSub(g_lightPosView, P));
+        Vec3 Vv = vecNormalize({-P.x, -P.y, -P.z});
+        bool hit = shadowMapTest(P, g_shadowMap, g_cameraToLight);
+        float ca[3], cd[3], cs[3], c[3];
+        const float* kd = g_planeMesh.faces[0].color;
+        shadeAmbient(LIGHT_IA, MAT_KA, ca);
+        shadeDiffuse(N, L, g_lightIl, kd, cd);
+        shadeSpecular(N, L, Vv, g_lightIl, MAT_KS, MAT_SHININESS, cs);
+        bool occluded = hit && g_shadowOn;
+        for (int q = 0; q < 3; ++q) {
+            c[q] = occluded ? ca[q] : (ca[q] + cd[q] + cs[q]);
+        }
+        std::printf("[shadow] P_view=(%.3f, %.3f, %.3f) hit=%d shadow=%d "
+                    "Ca=(%.4f,%.4f,%.4f) Cd=(%.4f,%.4f,%.4f) "
+                    "Cs=(%.4f,%.4f,%.4f) C=(%.4f,%.4f,%.4f)\n",
+                    P.x, P.y, P.z, hit ? 1 : 0, g_shadowOn ? 1 : 0,
+                    ca[0], ca[1], ca[2], cd[0], cd[1], cd[2],
+                    cs[0], cs[1], cs[2], c[0], c[1], c[2]);
+    }
+
+    int nonWhite = 0;
+    for (int y = 0; y < WIN_H; ++y) {
+        for (int x = 0; x < WIN_W; ++x) {
+            if (colorBuffer[y][x][0] != 235 || colorBuffer[y][x][1] != 235 ||
+                colorBuffer[y][x][2] != 235) {
+                ++nonWhite;
+            }
+        }
+    }
+    g_lastStats.nonWhite = nonWhite;
+
+    Clock::time_point t1 = Clock::now();
+    g_lastStats.ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+    ++g_frameNo;
+}
+
+//---------------------------------------------------------------------------
+// 输出 / 统计
+//---------------------------------------------------------------------------
+static void writePPM(const char* path) {
+    FILE* f = std::fopen(path, "wb");
+    if (!f) { std::printf("[ppm] 无法写入 %s\n", path); return; }
+    std::fprintf(f, "P6\n%d %d\n255\n", WIN_W, WIN_H);
+    for (int y = WIN_H - 1; y >= 0; --y) {
+        for (int x = 0; x < WIN_W; ++x) {
+            unsigned char rgb[3] = {
+                (unsigned char)colorBuffer[y][x][0],
+                (unsigned char)colorBuffer[y][x][1],
+                (unsigned char)colorBuffer[y][x][2]
+            };
+            std::fwrite(rgb, 1, 3, f);
+        }
+    }
+    std::fclose(f);
+    std::printf("[ppm] 已写入 %s\n", path);
+}
+
+static void printStats() {
+    std::printf("[frame %lu] faces=%d drawn=%d culled=%d outside=%d partial=%d "
+                "nonWhite=%d  %.2f ms\n",
+                g_frameNo, g_lastStats.facesTotal, g_lastStats.facesDrawn,
+                g_lastStats.facesCulled, g_lastStats.facesOutside,
+                g_lastStats.facesPartial, g_lastStats.nonWhite, g_lastStats.ms);
+}
+
+//---------------------------------------------------------------------------
+// GLUT
+//---------------------------------------------------------------------------
+static void display() {
+    glClearColor(0.92f, 0.92f, 0.92f, 0);
+    glClear(GL_COLOR_BUFFER_BIT);
+    renderScene();
+
+    glBegin(GL_POINTS);
+    for (int y = 0; y < WIN_H; ++y) {
+        for (int x = 0; x < WIN_W; ++x) {
+            glColor3ub((GLubyte)colorBuffer[y][x][0],
+                       (GLubyte)colorBuffer[y][x][1],
+                       (GLubyte)colorBuffer[y][x][2]);
+            glVertex2i(x - WIN_W / 2, y - WIN_H / 2);
+        }
+    }
+    glEnd();
+    glutSwapBuffers();
+}
+
+static void reshape(int w, int h) {
+    if (w < 1) w = 1;
+    if (h < 1) h = 1;
+    glViewport(0, 0, w, h);
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    gluOrtho2D(-0.5 * w, 0.5 * w, -0.5 * h, 0.5 * h);
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+}
+
+static void keyboard(unsigned char key, int, int) {
+    if (g_cabinMode) {
+        if (key >= 'A' && key <= 'Z') key = (unsigned char)(key - 'A' + 'a');
+        switch (key) {
+        case 'w': case 's':
+            if (g_moveMode == MOVE_GRID && !g_moveKeys[(int)key]) {
+                stepGrid(key == 'w' ? 1 : -1);
+            }
+            g_moveKeys[(int)key] = true;
+            break;
+        case 'a': case 'd':
+            if (g_moveMode == MOVE_GRID && !g_moveKeys[(int)key]) {
+                startGridTurn(key == 'd' ? 1 : -1);
+            }
+            g_moveKeys[(int)key] = true;
+            break;
+        case 'f':
+            if (!g_moveKeys['f']) toggleMoveMode();
+            g_moveKeys['f'] = true;
+            break;
+        case 'r':
+            resetPlayerCamera();
+            break;
+        case 27:
+            std::exit(0);
+        default:
+            return;
+        }
+        glutPostRedisplay();
+        return;
+    }
+
+    const float rotStep = 0.1f;
+    const float zoomStep = 0.5f;
+    const float scaleStep = 0.1f;
+
+    switch (key) {
+    case 'a': modelRy -= rotStep; break;
+    case 'd': modelRy += rotStep; break;
+    case 'q': modelRx -= rotStep; break;
+    case 'e': modelRx += rotStep; break;
+    case 'z': modelRz -= rotStep; break;
+    case 'c': modelRz += rotStep; break;
+    case '[':
+        modelSx -= scaleStep; modelSy -= scaleStep; modelSz -= scaleStep;
+        if (modelSx < 0.2f) modelSx = modelSy = modelSz = 0.2f;
+        break;
+    case ']':
+        modelSx += scaleStep; modelSy += scaleStep; modelSz += scaleStep;
+        if (modelSx > 3.0f) modelSx = modelSy = modelSz = 3.0f;
+        break;
+    case '+': case '=':
+        camRadius -= zoomStep;
+        if (camRadius < 1.5f) camRadius = 1.5f;
+        break;
+    case '-': case '_':
+        camRadius += zoomStep;
+        if (camRadius > 40.0f) camRadius = 40.0f;
+        break;
+    case 't': g_depthTestOn = !g_depthTestOn; break;
+    case 'm': g_lightMode = (g_lightMode + 1) % 5; break;
+    case 's': g_shadeMode = (g_shadeMode + 1) % 3; break;  // Flat / Gouraud / Phong
+    case 'u': g_textureOn = !g_textureOn; break;           // 纹理开关
+    case 'k': g_bilinear = !g_bilinear; break;             // 最近邻 / 双线性
+    case 'j': g_reflectionOn = !g_reflectionOn; break;     // 地面镜面反射
+    case 'l': g_light2Yaw += 0.2f; break;                  // 转第二盏灯
+    case 'r': {
+        // 绕世界 Y 转光源；下一步 renderScene 会重新算 g_lightPosView 和 shadow map
+        g_lightYaw += 0.2f;
+        break;
+    }
+    case 'n':
+        if (g_lightIl[0] > 0.95f) {
+            g_lightIl[0] = 1.0f; g_lightIl[1] = 0.8f; g_lightIl[2] = 0.6f;
+        } else {
+            g_lightIl[0] = g_lightIl[1] = g_lightIl[2] = 1.0f;
+        }
+        break;
+    case 'v': g_shadowOn = !g_shadowOn; break;
+    case 'x': resetTransform(); resetCamera(); break;
+    case 27: std::exit(0);
+    default: return;
+    }
+    glutPostRedisplay();
+}
+
+static void keyboardUp(unsigned char key, int, int) {
+    if (!g_cabinMode) return;
+    if (key >= 'A' && key <= 'Z') key = (unsigned char)(key - 'A' + 'a');
+    g_moveKeys[(int)key] = false;
+}
+
+static void special(int key, int, int) {
+    if (g_cabinMode) {
+        if (g_moveMode == MOVE_GRID) {
+            if (key == GLUT_KEY_LEFT && !g_arrowKeys[0]) {
+                g_arrowKeys[0] = true;
+                startGridTurn(-1);
+            } else if (key == GLUT_KEY_RIGHT && !g_arrowKeys[1]) {
+                g_arrowKeys[1] = true;
+                startGridTurn(1);
+            } else if (key == GLUT_KEY_UP && !g_arrowKeys[2]) {
+                g_arrowKeys[2] = true;
+                stepGrid(1);
+            } else if (key == GLUT_KEY_DOWN && !g_arrowKeys[3]) {
+                g_arrowKeys[3] = true;
+                stepGrid(-1);
+            }
+            glutPostRedisplay();
+            return;
+        }
+        switch (key) {
+        case GLUT_KEY_LEFT:  g_arrowKeys[0] = true; break;
+        case GLUT_KEY_RIGHT: g_arrowKeys[1] = true; break;
+        case GLUT_KEY_UP:    g_arrowKeys[2] = true; break;
+        case GLUT_KEY_DOWN:  g_arrowKeys[3] = true; break;
+        default: return;
+        }
+        glutPostRedisplay();
+        return;
+    }
+
+    const float step = 0.08f;
+    switch (key) {
+    case GLUT_KEY_LEFT: camYaw -= step; break;
+    case GLUT_KEY_RIGHT: camYaw += step; break;
+    case GLUT_KEY_UP: camPitch += step; break;
+    case GLUT_KEY_DOWN: camPitch -= step; break;
+    default: return;
+    }
+    if (camPitch > 1.45f) camPitch = 1.45f;
+    if (camPitch < -1.45f) camPitch = -1.45f;
+    glutPostRedisplay();
+}
+
+static void specialUp(int key, int, int) {
+    if (!g_cabinMode) return;
+    switch (key) {
+    case GLUT_KEY_LEFT:  g_arrowKeys[0] = false; break;
+    case GLUT_KEY_RIGHT: g_arrowKeys[1] = false; break;
+    case GLUT_KEY_UP:    g_arrowKeys[2] = false; break;
+    case GLUT_KEY_DOWN:  g_arrowKeys[3] = false; break;
+    default: break;
+    }
+}
+
+static int dragButton = -1;
+static int lastMouseX = 0, lastMouseY = 0;
+
+static void mouse(int button, int state, int x, int y) {
+    if (state == GLUT_DOWN) {
+        dragButton = button;
+        lastMouseX = x;
+        lastMouseY = y;
+    } else {
+        dragButton = -1;
+    }
+}
+
+static void motion(int x, int y) {
+    if (dragButton < 0) return;
+    int dx = x - lastMouseX;
+    int dy = y - lastMouseY;
+    lastMouseX = x;
+    lastMouseY = y;
+
+    if (g_cabinMode) {
+        if (g_tween.active) {
+            g_mouseTurnAccum = 0.0f;
+            glutPostRedisplay();
+            return;
+        }
+        if (g_moveMode == MOVE_FREE && dragButton == GLUT_LEFT_BUTTON) {
+            g_player.yaw += dx * 0.004f;
+            g_player.pitch -= dy * 0.004f;
+            if (g_player.pitch > 1.45f) g_player.pitch = 1.45f;
+            if (g_player.pitch < -1.45f) g_player.pitch = -1.45f;
+        } else if (g_moveMode == MOVE_GRID && dragButton == GLUT_LEFT_BUTTON) {
+            // 格点模式鼠标仍保留，但只累计横向拖动并触发 90° 转向。
+            g_mouseTurnAccum += dx;
+            const float threshold = 30.0f;
+            if (g_mouseTurnAccum > threshold) {
+                g_mouseTurnAccum = 0.0f;
+                startGridTurn(1);
+            } else if (g_mouseTurnAccum < -threshold) {
+                g_mouseTurnAccum = 0.0f;
+                startGridTurn(-1);
+            }
+        }
+        glutPostRedisplay();
+        return;
+    }
+
+    if (dragButton == GLUT_LEFT_BUTTON) {
+        modelRy += dx * 0.01f;
+        modelRx += dy * 0.01f;
+    } else if (dragButton == GLUT_RIGHT_BUTTON) {
+        camYaw -= dx * 0.01f;
+        camPitch += dy * 0.01f;
+        if (camPitch > 1.45f) camPitch = 1.45f;
+        if (camPitch < -1.45f) camPitch = -1.45f;
+    } else if (dragButton == GLUT_MIDDLE_BUTTON) {
+        modelTx += dx * 0.01f;
+        modelTy -= dy * 0.01f;
+    }
+    glutPostRedisplay();
+}
+
+static void cabinTimer(int) {
+    if (g_cabinMode && !g_gridView) {
+        if (g_tween.active) updateCameraTween(0.016f);
+        else updatePlayer(0.016f);
+    }
+    glutPostRedisplay();
+    glutTimerFunc(16, cabinTimer, 0);
+}
+
+static void printHelp() {
+    if (g_cabinMode) {
+        std::printf(
+            "\n===== 守林人的陈列室：自由行动 =====\n"
+            "W/S 或 ↑/↓  前进 / 后退\n"
+            "A/D 或 ←/→  左转 / 右转（视角和角色方向同步）\n"
+            "鼠标左键拖动 自由模式转动视角；格点模式横向拖动触发 90° 转向\n"
+            "R           回到 P2 固定机位\n"
+            "F           切换：自由模式 / 格点模式\n"
+            "ESC         退出\n"
+            "自由模式眼高 2.0；格点模式眼高 1.8、俯仰锁定 0\n"
+            "格点模式 W/S 或 ↑/↓ 一次一格；A/D 或 ←/→ 平滑转 90°\n"
+            "模式切换、走格、转向都有先慢后快再慢的平滑过渡\n"
+            "==================================\n");
+        return;
+    }
+
+    std::printf(
+        "\n===== 操作说明 =====\n"
+        "A/D Q/E Z/C 模型绕 Y/X/Z 旋转\n"
+        "[ ]         模型缩小/放大\n"
+        "+ -         相机推拉\n"
+        "方向键      视点公转\n"
+        "左键拖动    旋转模型\n"
+        "右键拖动    旋转视点\n"
+        "中键拖动    平移模型\n"
+        "T           深度测试\n"
+        "M           光照循环：叠加/环境/漫反射/高光/关闭\n"
+        "S           着色：Flat / Gouraud / Phong\n"
+        "U           纹理开关\n"
+        "J           地面镜面反射开关\n"
+        "L           第二盏灯绕世界 Y 转\n"
+        "K           最近邻 / 双线性\n"
+        "R           光源绕 Y 轴转\n"
+        "N           切换两种光色\n"
+        "V           阴影开关\n"
+        "X           复位变换与相机\n"
+        "ESC         退出\n"
+        "====================\n");
+}
+
+//---------------------------------------------------------------------------
+// 入口
+//---------------------------------------------------------------------------
+int main(int argc, char** argv) {
+    bool headless = false;
+    std::string outPath = "frame.ppm";
+    float rx = 0, ry = 0, rz = 0;
+    float tx = 0, ty = 0, tz = 0;
+    float zoom = -1;
+    float pitch = -1;
+    int lightMode = -1;
+
+    for (int i = 1; i < argc; ++i) {
+        std::string a = argv[i];
+        if (a == "--headless") headless = true;
+        else if (a == "--out" && i + 1 < argc) outPath = argv[++i];
+        else if (a == "--tx" && i + 1 < argc) tx = (float)std::atof(argv[++i]);
+        else if (a == "--ty" && i + 1 < argc) ty = (float)std::atof(argv[++i]);
+        else if (a == "--tz" && i + 1 < argc) tz = (float)std::atof(argv[++i]);
+        else if (a == "--rx" && i + 1 < argc) rx = (float)std::atof(argv[++i]);
+        else if (a == "--ry" && i + 1 < argc) ry = (float)std::atof(argv[++i]);
+        else if (a == "--rz" && i + 1 < argc) rz = (float)std::atof(argv[++i]);
+        else if (a == "--zoom" && i + 1 < argc) zoom = (float)std::atof(argv[++i]);
+        else if (a == "--pitch" && i + 1 < argc) pitch = (float)std::atof(argv[++i]);
+        else if (a == "--camyaw" && i + 1 < argc) camYaw = (float)std::atof(argv[++i]);
+        else if (a == "--lightmode" && i + 1 < argc) lightMode = std::atoi(argv[++i]);
+        else if (a == "--shading" && i + 1 < argc) {
+            std::string s = argv[++i];
+            if (s == "flat") g_shadeMode = 0;
+            else if (s == "gouraud") g_shadeMode = 1;
+            else g_shadeMode = 2;   // phong
+        }
+        else if (a == "--noshadow") g_shadowOn = false;
+        else if (a == "--notex") g_textureOn = false;
+        else if (a == "--nearest") g_bilinear = false;
+        else if (a == "--lightyaw" && i + 1 < argc) g_lightYaw = (float)std::atof(argv[++i]);
+        else if (a == "--lightpitch" && i + 1 < argc) g_lightPitch = (float)std::atof(argv[++i]);
+        else if (a == "--lightradius" && i + 1 < argc) g_lightRadius = (float)std::atof(argv[++i]);
+        else if (a == "--light2yaw" && i + 1 < argc) g_light2Yaw = (float)std::atof(argv[++i]);
+        else if (a == "--light2pitch" && i + 1 < argc) g_light2Pitch = (float)std::atof(argv[++i]);
+        else if (a == "--light2radius" && i + 1 < argc) g_light2Radius = (float)std::atof(argv[++i]);
+        else if (a == "--noreflect") g_reflectionOn = false;
+        else if (a == "--shadowdebug") g_shadowDebug = true;
+        else if (a == "--gridview") g_gridView = true;
+        else if (a == "--obj" && i + 1 < argc) g_objPath = argv[++i];
+    }
+
+    if (g_cabinMode) {
+        initCabinScene();
+    } else {
+        loadBoat();
+        buildPlaneMesh();
+        loadTextures();
+    }
+
+    if (zoom > 0) camRadius = zoom;
+    if (pitch >= 0) camPitch = pitch;
+    if (lightMode >= 0) g_lightMode = lightMode;
+    modelRx = rx; modelRy = ry; modelRz = rz;
+    modelTx = tx; modelTy = ty; modelTz = tz;
+
+    if (headless) {
+        renderScene();
+        printStats();
+        writePPM(outPath.c_str());
+        return 0;
+    }
+
+    glutInit(&argc, argv);
+    glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGB);
+    glutInitWindowSize(WIN_W, WIN_H);
+    glutInitWindowPosition(100, 80);
+    glutCreateWindow("PBL: 守林人的陈列室 — 自由行动");
+
+    glutDisplayFunc(display);
+    glutReshapeFunc(reshape);
+    glutKeyboardFunc(keyboard);
+    glutKeyboardUpFunc(keyboardUp);
+    glutSpecialFunc(special);
+    glutSpecialUpFunc(specialUp);
+    glutMouseFunc(mouse);
+    glutMotionFunc(motion);
+    glutTimerFunc(16, cabinTimer, 0);
+
+    printHelp();
+    glutMainLoop();
+    return 0;
+}
