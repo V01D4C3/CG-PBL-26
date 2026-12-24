@@ -1451,12 +1451,14 @@ static RayHit raycastWorld(const Vec3& o, const Vec3& d,
 
 // 世界空间一次直接光着色（环境 + 两盏灯漫反射/高光），与 shadeHit 口径一致，
 // 只是把光源位置换成世界空间的 g_lightWorld / g_light2World。
-static void shadeHitWorld(const Vec3& P, const Vec3& N, const float kd[3], float c[3]) {
+// eye 必须是世界空间眼位：视点向量 V = normalize(eye - P)，不能像视点空间那样用 -P。
+static void shadeHitWorld(const Vec3& P, const Vec3& N, const float kd[3],
+                          const Vec3& eye, float c[3]) {
     float ca[3];
     shadeAmbient(LIGHT_IA, MAT_KA, ca);
     for (int q = 0; q < 3; ++q) c[q] = ca[q];
 
-    Vec3 Vv = vecNormalize({-P.x, -P.y, -P.z});
+    Vec3 Vv = vecNormalize(vecSub(eye, P));
     Vec3 lps[2] = {g_lightWorld, g_light2World};
     const float* ils[2] = {g_lightIl, g_light2Il};
     for (int i = 0; i < 2; ++i) {
@@ -1474,7 +1476,7 @@ static const char* rayId(const RayHit& h) {
 
 // 打印一次反射命中结果：主射线方向 D、镜面法向 Nm、反射方向 R、
 // 命中对象 id / t / 命中点 P / 着色 RGB（0–1 与 0–255 两套）。
-static void reportReflection(const char* tag, const Vec3& M, const Vec3& Nm,
+static void reportReflection(const char* tag, const Vec3& eye, const Vec3& M, const Vec3& Nm,
                              const Vec3& D, const Vec3& R, const RayHit& rh) {
     std::printf("\n[E 实验三 | %s]\n", tag);
     std::printf("  镜面点 M = (%.3f, %.3f, %.3f)\n", M.x, M.y, M.z);
@@ -1482,11 +1484,11 @@ static void reportReflection(const char* tag, const Vec3& M, const Vec3& Nm,
     std::printf("  入射主射线 D = (%.3f, %.3f, %.3f)\n", D.x, D.y, D.z);
     std::printf("  反射方向 R = D - 2(D·Nm)Nm = (%.3f, %.3f, %.3f)\n", R.x, R.y, R.z);
     if (!rh.hit) {
-        std::printf("  反射未命中任何对象 (t = -\n");
+        std::printf("  反射未命中任何对象 (t = -)\n");
         return;
     }
     float rgb[3] = {0, 0, 0};
-    shadeHitWorld(rh.P, rh.N, rh.kd, rgb);
+    shadeHitWorld(rh.P, rh.N, rh.kd, eye, rgb);
     std::printf("  反射命中: id = %s, t = %.3f\n", rayId(rh), rh.t);
     std::printf("  命中点 P = (%.3f, %.3f, %.3f)\n", rh.P.x, rh.P.y, rh.P.z);
     std::printf("  Kd = (%.3f, %.3f, %.3f)\n", rh.kd[0], rh.kd[1], rh.kd[2]);
@@ -1545,13 +1547,20 @@ static void runRaytraceExperiment3() {
         mirrorHit.P.z + RAY_EPS * R.z
     };
 
-    // 情况 A：O3 在位（当前 g_scene 里 plaque 在 O2/O3，按当前姿态）。
+    // 情况 A：O3 在位。实验要求木牌固定在 O3，不能依赖用户当前是否按过 5：
+    // 若当前在 O2，则临时把木牌摆到 O3 做对照，算完立即恢复，保证日志口径可复现。
+    int savedPose = g_plaquePose;
+    if (savedPose != 1) setPlaquePose(1);
     RayHit reflOn = raycastWorld(oRefl, R, "");
-    reportReflection("O3 在位（当前场景）", mirrorHit.P, Nm, D, R, reflOn);
+    if (savedPose != 1) setPlaquePose(savedPose);
+    if (savedPose != 1) {
+        std::printf("[E 实验三] 当前木牌在 O2；对照时临时摆到 O3，已恢复为 O2。\n");
+    }
+    reportReflection("O3 在位（临时摆到 O3）", eye, mirrorHit.P, Nm, D, R, reflOn);
 
     // 情况 B：移开木牌 plaque（从反射追踪里排除 plaque）。
     RayHit reflOff = raycastWorld(oRefl, R, "plaque");
-    reportReflection("移开 O3（排除 plaque）", mirrorHit.P, Nm, D, R, reflOff);
+    reportReflection("移开 O3（排除 plaque）", eye, mirrorHit.P, Nm, D, R, reflOff);
 
     // 结论对照：两次 R 相同；挡住反射线时命中 plaque，移开后应落到后方保险箱 safe。
     std::printf("\n[对照] 反射方向 R 两次一致（由 D、Nm 决定，与遮挡物无关）；\n");
@@ -2087,7 +2096,11 @@ static void keyboard(unsigned char key, int, int) {
             g_moveKeys['5'] = true;
             break;
         case 'x':
-            if (!g_moveKeys['x']) { g_raytraceReported = false; runRaytraceExperiment3(); }
+            if (!g_moveKeys['x']) {
+                // 手动触发后标记已打印，避免同时带 --raytrace 时下一帧 renderScene 再跑一次。
+                g_raytraceReported = true;
+                runRaytraceExperiment3();
+            }
             g_moveKeys['x'] = true;
             break;
         case 27:

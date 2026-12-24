@@ -4,7 +4,7 @@
 
 ## 1. 当前任务
 
-第二周目标：**P0–P3 固定机位 + B 样条参观路线 + 暂停/回位**。当前已先接入**占位机位、2K 羊皮纸纹理、人物棋子展品和占位场景物**，让 C/D/E 可以开始做实验；B 的 B 样条路线、D 的真实灯光/阴影、E 的光追仍待实现。
+第二周目标：**P0–P3 固定机位 + B 样条参观路线 + 暂停/回位**。当前已接入占位机位、2K 羊皮纸纹理、人物棋子/旧镜展品、实验三光追（E，已审查修复）；B 的 B 样条路线、D 的真实灯光/阴影、C 的过近平面实验仍待实现。
 
 角色分工（A–E；具体人名与角色的对应待组内补）：
 
@@ -63,6 +63,7 @@ build\Release\main.exe
   - 移动：`enum MoveMode { MOVE_FREE, MOVE_GRID }`，`g_moveMode`，`canStand`，`updatePlayer`，`stepGrid`，`startGridTurn`，`startCameraTween`，`updateCameraTween`，`toggleMoveMode`。
   - 输入：`keyboard` / `keyboardUp` / `special` / `specialUp` / `mouse` / `motion` / `cabinTimer`；`1`–`4` 调 `goToAnchor(P0..P3)`，`5` 切换木牌 O2/O3。
   - 渲染：`renderMeshObject`（裁剪/投影/光栅/光照/纹理）、`renderScene`（按 `g_scene` 循环渲染）、`buildShadowMap`、`shadePoint`、`rayTriangle`、`shadeHit`、`reflectionColor`（后几个是旧船场景路径，cabin 模式当前没有用）。
+  - 实验三世界空间光追（E）：`RayTriW`、`buildRayWorldTris`、`rayTriW`、`RayHit`、`raycastWorld`、`shadeHitWorld`（用 `eye-P` 作视点向量）、`reportReflection`、`runRaytraceExperiment3`；`--raytrace` / `--plaque 1` / 窗口 `X` 触发；详见 `code/E实验三_光追反射日志.md`。
   - 常量：`CELL_SIZE=2.0`、`ROOM_W=7*CELL_SIZE`、`ROOM_D=4*CELL_SIZE`、`ROOM_H=4.2`、`GRID_EYE_HEIGHT=1.8`、`FREE_EYE_HEIGHT=2.0`、`PLAYER_RADIUS=0.33`。
   - 草稿机位 `g_anchors[4]`；草稿坐标 `Q_POSITION`、`E_POSITION`、`M_POSITION`、`O2_POSITION`、`O3_POSITION`、`LAMP_POSITION`、`PIECE_POSITION`、`MIRROR_POSITION`（均在世界坐标）。
   - 注意：`buildShadowMap`、`buildReflectionTris`、`reflectionColor` 仍是旧 Lesson12 单 mesh 逻辑；`g_cabinMode` 下灯光/阴影/反射仍关闭，羊皮纸 2K 纹理已开启（`g_textureOn=true`）。
@@ -89,6 +90,7 @@ build\Release\main.exe
 - 场景除羊皮纸 2K 纹理外都是纯色面；`g_lightingOn=false`、`g_shadowOn=false`、`g_reflectionOn=false`；`g_textureOn=true`；`g_nearZ=0.1`。
 - 已接入 `parchment.ppm` 纸纹理和 UV。
 - `g_anchors[4]` 只是占位机位；`My_BSpline` 路线、暂停/回位、二维导航仍没有。
+- E 的 `--raytrace` / `X` 已能用：固定 P3 眼位 → 命中 `mirror` → 一次反射；O3 在位命中 `plaque`，移开 O3 命中 `safe`；实验期间若木牌在 O2 会临时摆到 O3 后恢复。
 
 ### 草稿对象 ID（C/D/E 用 `findSceneObject`）
 
@@ -146,6 +148,7 @@ ver1 ── A 改文件1 ── A 提交并 push
 2. **B**：用 `My_BSpline.h` 在 P0→P1→P2→P3 上采样；路线运行时只按参数 s 更新相机，不重建采样；空格暂停/继续；结束后回 P2。机位锚点已用 `g_anchors` 占位，可调整。
 3. **D**：让 `buildShadowMap` 支持遍历 `g_scene` 中投影对象；开启 `g_lightingOn`、`g_shadowOn`，先用现有的房间/桌子验证；再加主灯 L（`LAMP_POSITION`）和木牌 O₂（`setPlaquePose(0)`）。
 4. **A**：占位白模、2K 羊皮纸纹理、机位、人物棋子展品（`exhibit_piece`）和旧镜展品（`mirror`+`mirror_frame`）已接入；仍需把保险箱从占位方盒换成正式 OBJ，后续替换其余占位模型。
+   已完成对 E 实验三提交的审查修复（`.gitignore`、世界空间视点向量、O3 姿态、X 重复日志），记录见 `code/E实验三_光追反射日志.md` 第 8 节。
 5. **C/E**：2K 羊皮纸纹理、羊皮纸 UV、真实旧镜（`mirror`+`mirror_frame`）/保险箱占位/木牌 O3、P1/P3 机位已可用；开始接入实验一/三，先写独立函数和日志，不直接改 `renderScene` 主流程。
 
 ## 8. 待解决问题（每次做完更新）
@@ -153,6 +156,7 @@ ver1 ── A 改文件1 ── A 提交并 push
 - Windows 构建已在真实 Windows 上验证（2026-12-24：`build_windows.bat` 与 CMake Win32 Release 均可编译并 `--headless` 出图；改动用 `glut_extra_win32.cpp` 垫片和 `SetConsoleOutputCP(65001)`）；macOS 侧本轮未重验。
 - 灯光/阴影在 cabin 场景尚未启用；`buildShadowMap` 仍是旧单 mesh 路径；羊皮纸已换 2K 纸纹理。
 - 占位机位已实现；B 样条路线、暂停/回位仍未实现。
+- E 实验三已接入并修复；E 待办见 `code/E实验三_光追反射日志.md` 第 9 节（Windows 复测、正式保险箱复测、完整同机位光追等）。
 - 7×4 布局是否加第 8 列待定（目前决定先不改）。
 - 3 个 OBJ 展品名单与人员角色对应待确认（目前已有 `exhibit_piece` 和 `mirror` 旧镜；保险箱仍是白模）。
 - AI 使用记录、每次改动前的预测和 `--headless` 验证结果需要补进个人记录。

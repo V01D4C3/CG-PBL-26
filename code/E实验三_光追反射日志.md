@@ -93,8 +93,10 @@ R = D − 2(D·Nm)Nm = (0.457, −0.140, 0.878)
 | 反射距离 t₂ | 2.496 | 5.517 |
 | 命中点 P | (10.819, 1.445, 3.893) | (12.200, 1.023, 6.547) |
 | 材质 Kd | (0.550, 0.360, 0.200) | (0.220, 0.250, 0.240) |
-| 着色 RGB(0–1) | (0.1179, 0.0730, 0.0442) | (0.3728, 0.3703, 0.3164) |
-| 着色 RGB(0–255) | (96, 76, 59) | (164, 164, 153) |
+| 着色 RGB(0–1) | (0.1179, 0.0730, 0.0442) | (0.3613, 0.3588, 0.3049) |
+| 着色 RGB(0–255) | (96, 76, 59) | (162, 161, 150) |
+
+> 上表 RGB 为修复世界空间视点向量后的数值（见第 8 节）；几何量 t、P、Kd、命中 id 不变。
 
 ### 4.3 对照结论
 
@@ -107,34 +109,84 @@ R = D − 2(D·Nm)Nm = (0.457, −0.140, 0.878)
 ### 5.1 命令行（headless，不开窗口）
 
 ```bat
-:: O3 摆到反射线上，跑实验三（在位 / 移开在同一次运行内对比）
-main.exe --headless --raytrace --plaque 1 --out screenshots\e3_o3on.ppm
+:: 实验三（O3 在位 / 移开对照自动完成；当前木牌若在 O2，会在对照时临时摆到 O3 后恢复）
+main.exe --headless --raytrace --out screenshots\e3_o3on.ppm
 
-:: 默认 O2 姿态（木牌不在反射线上），反射直接命中保险箱
-main.exe --headless --raytrace --out screenshots\e3_o2.ppm
+:: 可选：把场景木牌强制摆到 O3 再跑
+main.exe --headless --raytrace --plaque 1 --out screenshots\e3_o3on.ppm
 ```
 
 ### 5.2 交互窗口
 
 双击 `main.exe` 进入场景后，按 **`X`** 键即可在控制台打印本次实验三的 R / id / t / P / RGB 日志。
-先按 `5` 可在 O2 / O3 之间切换木牌位置。
+无论当前木牌在 O2 还是 O3，实验都会临时摆到 O3 做“在位”对照，完成后恢复当前姿态；按 `5` 仍可在 O2 / O3 之间切换场景木牌位置。
 
-### 5.3 重新编译（Windows / VS2026 x86）
+### 5.3 重新编译（Windows / VS）
+
+在仓库根目录：
 
 ```bat
-code\_deploy_build.bat
+cmake -S code -B code\build -A Win32
+cmake --build code\build --config Release
+code\build\Release\main.exe --headless --raytrace --out code\screenshots\e3_o3on.ppm
 ```
 
-该脚本调用 `vcvars32.bat` 初始化 32 位环境，再用 `cl` 链接课程自带 GLUT（`third_party/glut`）。
+或先进入 `code` 目录，在 x86 Native Tools Command Prompt 运行 `build_windows.bat`（链接课程自带 32 位 GLUT）。
 
 ## 6. 关键实现说明
 
 - 射线求交与着色都在**世界空间**完成：对象顶点先乘 `model` 矩阵得到世界坐标，面法向由世界三角形叉积得到，不依赖观察空间。
 - 反射追踪排除对象通过 `raycastWorld(o, R, excludeId)` 的 `excludeId` 参数控制；移开 O3 即传入 `"plaque"`。
 - 主流程 `renderScene` 不感知光追模块；实验日志仅在开关 `g_raytraceDemo`（命令行 `--raytrace` / 按键 `x`）打开时跑一次。
-- 当前场景光照、阴影仍为草稿关闭状态，反射命中着色使用世界空间两盏默认灯的直接光口径，与课程 `shadeHit` 一致。
+- 当前场景光照、阴影仍为草稿关闭状态；反射命中着色使用世界空间两盏默认灯的直接光口径，与课程 `shadeHit` 口径一致（视点向量已按世界空间用 `eye - P` 修正）。
 
-## 7. 原始日志
+## 7. 日志
 
-- `screenshots/e3_o3on.log`：O3 在位运行完整控制台输出
-- `screenshots/e3_o2.log`：默认 O2 姿态运行完整控制台输出
+- `screenshots/e3_o3on.log`：原始 O3 在位运行控制台输出（修复前留存）
+- `screenshots/e3_o2.log`：原始默认 O2 姿态运行控制台输出（修复前留存）
+- `screenshots/e3_fixed_o3on.log`：修复后 O3 在位运行输出
+- `screenshots/e3_fixed_o2.log`：修复后默认（O2）启动，对照时临时摆到 O3 并恢复的输出
+
+## 8. 审查与修复记录（A，2026-12-24）
+
+审查 E 提交时发现并已修复的问题：
+
+1. **`.gitignore` 里的 `*.obj` 会忽略所有模型资产**
+   - 问题：`statue.obj`、`mirror_glass.obj`、`mirror_frame.obj` 以及以后新增的 OBJ 展品都会被 Git 忽略，推不上去。
+   - 修复：改成只忽略 `code/*.obj`（`cl.exe` 在 `code/` 根生成的中间 `.obj`），保留 `assets/` 下所有模型 OBJ。
+
+2. **`shadeHitWorld()` 的世界空间视点向量错误**
+   - 问题：`Vv = normalize(-P)` 是视点空间（相机在原点）的写法；raytrace 的 `P` 是世界坐标，导致高光项算错，safe 命中点的 RGB 数值不可靠。
+   - 修复：`shadeHitWorld()` 增加 `eye` 参数，使用 `Vv = normalize(eye - P)`；`reportReflection()` 传入 P3 眼位。
+   - 验证：safe 命中点 RGB 从 (0.3728, 0.3703, 0.3164)/(164,164,153) 修正为 (0.3613, 0.3588, 0.3049)/(162,161,150)；几何命中、t、id、plaque 命中结果不变。
+
+3. **按 `X` / 默认 O2 启动时，“O3 在位”并不是真的 O3**
+   - 问题：日志标签固定写“O3 在位（当前场景）”，但默认木牌在 O2；默认启动时两次都命中 `safe`，标签与结果不符。
+   - 修复：`runRaytraceExperiment3()` 在“O3 在位”对照前保存当前姿态；若当前是 O2，则临时 `setPlaquePose(1)`，跑完立即恢复，并打印提示。现在无论默认 O2 还是 `--plaque 1`，结果都是 `plaque`（在位）→ `safe`（移开）。
+   - 移开 O3 的实现仍是从反射追踪中排除 `plaque`（`excludeId="plaque"`），属于“移除遮挡物”的等效实现，报告中已写明。
+
+4. **按 `X` 与 `--raytrace` 同时使用会重复打印**
+   - 修复：手动按 `X` 触发前先把 `g_raytraceReported=true`，避免下一帧 `renderScene()` 再跑一次。
+
+5. **小问题**
+   - 未命中日志的字符串括号补全；
+   - 复查报告中不存在的 `code\_deploy_build.bat`，改为仓库已有的 CMake / `build_windows.bat` 复现方式。
+
+修复后验证（macOS，`make` 通过；`--headless --raytrace` 退出码 0）：
+
+```text
+[主射线] 命中旧镜: id = mirror, t = 1.480, M = (9.677, 1.793, 1.700)
+O3 在位：id = plaque, t = 2.496
+移开 O3：id = safe, t = 5.517
+R 两次一致 = (0.457, -0.140, 0.878)
+```
+
+## 9. E 还需要做的事
+
+1. **先拉最新 `main`，在你自己的 Windows 环境重新编译并复测**：`main.exe --headless --raytrace --out ...` 以及窗口里按 `X`，确认修复后的日志与你本机一致（Windows 分支由 C 修的 GLUT 垫片支持，仍需 E 实际验收）。
+2. **等保险箱正式 OBJ 接入后复测实验三**：目前 `safe` 还是 A 的占位白模；正式模型到位后，反射线必须仍然命中 `safe`（而不是 `null`/`plaque`/`mirror_frame`），若位置或尺寸变了，要同步更新 `O3_POSITION` 和报告数值。
+3. **更新最终实验报告/截图**：第 4 节数值已修正；E 需要确认并对自己最终提交的版本负责。原始日志 `e3_o2.log`/`e3_o3on.log` 保留作历史，最终引用修复后的 `e3_fixed_*.log`。
+4. **把“移开 O3”的实现方式说明清楚**：当前不是把木牌真的搬走，而是在反射求交时排除 id=`plaque`；如果要展示“移动木牌”，可以改成临时 `visible=false` 再恢复，两种结果应一致，需在报告里明确。
+5. **继续对接“同机位 CPU 光追”总要求**：当前模块只做实验三的“主射线 + 一次镜面反射 + 命中点直接光着色”，还不是完整的“主射线 + 直接光 + 一次间接光开/关”同机位对照；如果 E 负责该部分，需要补上统一的同机位入口、开/关开关和结果日志。
+6. **可选优化**：每次 `raycastWorld()` 都会重新展开整个 `g_scene` 三角形列表；当前实验不是每帧运行，暂时没问题。若要每帧跑光追，应缓存世界三角形，避免每帧大块分配。
+7. **个人材料**：按课程要求补 AI 使用记录和一个待解决问题，并保留素材署名（人物棋子 CC-BY、旧镜/纹理 CC0）。

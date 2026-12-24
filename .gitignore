@@ -6,5 +6,6 @@ code/build/
 *.exe
 *.pdb
 *.ilk
-*.obj
+# 仅忽略 cl.exe 在 code/ 根目录生成的中间目标文件，不忽略 assets 里的 OBJ 模型
+code/*.obj
 code/GLUT32.DLL

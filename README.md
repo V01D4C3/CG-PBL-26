@@ -62,13 +62,15 @@ build\Release\main.exe
 - 修复三角形共享边漏色：`RASTER_EDGE_EPS`（`My_3D_Display.h`）。
 - **第二周草稿已接入**：柜子、旧镜、保险箱、主灯、木牌、门、羊皮纸 2K 纸纹理、P0–P3 占位机位（见下节）。
 - **人物棋子展品（OBJ）已接入**：`assets/statue/statue.obj`（Zsky 的 Statue，CC-BY，见根目录 `CREDITS.md`），id=`exhibit_piece`，带 Blender 里加好的底座，高 0.60，放在羊皮纸西北角 `(4.10, 1.143, 3.25)`。
+- **旧镜展品（OBJ）已接入**：`assets/mirror/mirror_glass.obj`（id=`mirror`，冷色镜面）+ `mirror_frame.obj`（id=`mirror_frame`，镜框/底座/支架贴 Poly Haven 锈金属）；镜心 M=(9.67,1.80,1.70)。
+- **E 实验三光追已接入并修复**：`X` 键或 `--raytrace` 触发 CPU 主射线 + 一次镜面反射；O3 在位命中 `plaque`，移开 O3（排除 plaque）命中 `safe`；复审修复记录见 `code/E实验三_光追反射日志.md` 第 8 节，E 待办见第 9 节。
 
 当前**没有**做的事（不要误以为已存在）：
 
 - 还没有 B 样条路线、暂停/回位；
 - 还没有主灯 L 的实际光照和 shadow map（`g_lightingOn/g_shadowOn` 仍关闭；目前只有灯的几何占位）；
 - 已有 2 个 OBJ 展品（人物棋子、旧镜）；保险箱仍是占位白模，门帘自由曲面未做；
-- 还没有三个实验日志、2D 导航、同机位 CPU 光追。
+- C 实验一（羊皮纸过近平面）和 D 实验二（阴影）的日志还没接入；2D 导航未做；E 的实验三光追已接入，但完整的“同机位 CPU 光追（直接光 + 一次间接光开/关）”仍未完成。
 
 > 注意：开题 PPT 第 6 页写的第一周切片（“P2 静态主链路 + 3 件 OBJ + 阴影”）与实际进度不一致；实际第一周完成的是白模场景 + 交互。后续写报告/答辩口径要按实际状态更正。
 
@@ -125,7 +127,7 @@ build\Release\main.exe
 2. **B**：P0–P3 占位机位和按键 1–4 已接入；接下来用 `My_BSpline.h` 做路线 P0→P1→P2→P3 + 空格暂停 + R 回位，并视需要调整机位；
 3. **D**：把主灯 + shadow map 接进守林人场景（现有 `buildShadowMap` 还是单 mesh，需要按 `g_scene` 多物体改造）；
 4. **C**：羊皮纸 2K 纹理和 P1/P2 占位机位已可用；可以开始接实验一的近平面记录格式与裁剪日志；
-5. **E**：旧镜（真实 OBJ，镜面 id `mirror`，中心 M 不变）、保险箱占位、木牌 O3、P3 机位均已可用；可以开始接 `main.cpp` 里的 `rayTriangle`/`shadeHit` 和实验三的 CPU 光追。
+5. **E**：已接入实验三 CPU 主射线 + 一次镜面反射（`--raytrace` / `X`）；修复与验证见 `code/E实验三_光追反射日志.md`，E 后续任务见该文第 9 节（Windows 复测、正式保险箱复测、完整同机位光追等）。
 
 ## Git 协作
 
