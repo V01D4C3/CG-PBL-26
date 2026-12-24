@@ -40,6 +40,12 @@ inline bool ppmToken(FILE* f, std::string& out) {
         out.push_back((char)c);
         c = std::fgetc(f);
     }
+    // Windows 检出时文本文件可能从 LF 变成 CRLF；把 CRLF 当成一个换行吃掉，
+    // 否则 P6 的最大值后面会多留下一个 '\n'，被误当成第一个像素字节。
+    if (c == '\r') {
+        int next = std::fgetc(f);
+        if (next != '\n' && next != EOF) std::ungetc(next, f);
+    }
     if (c == '#') {
         while (c != EOF && c != '\n') c = std::fgetc(f);
     }

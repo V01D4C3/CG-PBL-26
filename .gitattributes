@@ -1,0 +1,8 @@
+# 二进制资源：禁止 Git 在 Windows 检出时做换行转换
+*.ppm binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.pdf binary
+*.pptx binary

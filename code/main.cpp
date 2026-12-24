@@ -171,15 +171,15 @@ static const CabinCamera g_anchors[4] = {
     {{13.0f, FREE_EYE_HEIGHT, 5.0f}, -HALF_PI, 0.0f},
     {{11.0f, FREE_EYE_HEIGHT, 6.8f}, 1.67f, -0.54f},
     {{5.0f, FREE_EYE_HEIGHT, 7.0f}, 0.0f, -0.30f},
-    {{9.0f, FREE_EYE_HEIGHT, 3.0f}, 0.60f, -0.17f}
+    {{9.0f, FREE_EYE_HEIGHT, 3.0f}, 0.48f, -0.14f}
 };
 
 // 草稿占位点（世界坐标）：后续换正式模型/位置时统一改这里。
 static const Vec3 Q_POSITION = {5.67f, 1.145f, 3.81f};      // 羊皮纸上的固定承影点
 static const Vec3 E_POSITION = {5.0f, 1.145f, 5.0f};        // 羊皮纸靠南的边
-static const Vec3 M_POSITION = {9.67f, 1.8f, 2.02f};        // 旧镜反射点
+static const Vec3 M_POSITION = {9.67f, 1.8f, 1.70f};        // 旧镜反射点（柜顶镜面）
 static const Vec3 O2_POSITION = {5.34f, 2.0f, 3.42f};       // 木牌：灯与 Q 之间
-static const Vec3 O3_POSITION = {11.16f, 1.355f, 4.2f};     // 木牌：旧镜反射线上
+static const Vec3 O3_POSITION = {10.96f, 1.415f, 4.2f};     // 木牌：旧镜反射线上
 static const Vec3 LAMP_POSITION = {5.0f, 2.9f, 3.0f};       // 主灯位置
 
 // 模式切换、格点移动的相机平滑过渡。
@@ -460,16 +460,18 @@ static void buildParchment(Model3D& parchment) {
 // 这些只是占位；后续替换成正式模型时保持对象 id 和世界坐标含义不变。
 static void buildCabinet(Model3D& cabinet) {
     cabinet = Model3D();
-    addBoxFaces(cabinet, 8.0f, 12.0f, 0.0f, 1.9f, 0.0f, 2.0f,
+    // 柜子与桌子同高：顶面 y = 1.125。
+    addBoxFaces(cabinet, 8.0f, 12.0f, 0.0f, 1.125f, 0.0f, 2.0f,
                 0.30f, 0.22f, 0.14f);
     cabinet.outwardNormals = true;
 }
 
 static void buildMirror(Model3D& mirror) {
     mirror = Model3D();
+    // 旧镜立在柜子顶面上（底边 y=1.125），不再是贴在柜子前脸。
     addQuadFace(mirror,
-                {8.97f, 1.15f, 2.02f}, {10.37f, 1.15f, 2.02f},
-                {10.37f, 2.45f, 2.02f}, {8.97f, 2.45f, 2.02f},
+                {8.97f, 1.125f, 1.70f}, {10.37f, 1.125f, 1.70f},
+                {10.37f, 2.475f, 1.70f}, {8.97f, 2.475f, 1.70f},
                 0.0f, 0.0f, 1.0f, 0.55f, 0.72f, 0.78f);
     mirror.outwardNormals = true;
 }
@@ -2010,7 +2012,12 @@ int main(int argc, char** argv) {
     glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGB);
     glutInitWindowSize(WIN_W, WIN_H);
     glutInitWindowPosition(100, 80);
+#if defined(_WIN32)
+    // 旧版 Windows GLUT 按 ANSI 显示标题；直接传 UTF-8 中文会乱码。
+    glutCreateWindow("PBL: Cabin Showroom - Free Walk");
+#else
     glutCreateWindow("PBL: 守林人的陈列室 — 自由行动");
+#endif
 
     glutDisplayFunc(display);
     glutReshapeFunc(reshape);
