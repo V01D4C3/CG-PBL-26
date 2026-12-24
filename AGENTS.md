@@ -27,7 +27,7 @@ make
 ./main --headless --gridview --out screenshots/grid_check.ppm
 ```
 
-Windows 原版 Visual Studio（源码可跨平台，但 Windows 分支尚未在真实 Windows 上验证）：
+Windows 原版 Visual Studio（源码可跨平台；Windows 分支已于 2026-12-24 在 VS18/MSVC 14.51 x86 上实测通过）：
 
 ```bat
 cmake -S . -B build -A Win32
@@ -144,7 +144,7 @@ ver1 ── A 改文件1 ── A 提交并 push
 
 ## 8. 待解决问题（每次做完更新）
 
-- Windows Visual Studio 构建尚未在真实 Windows 上验证。
+- Windows 构建已在真实 Windows 上验证（2026-12-24：`build_windows.bat` 与 CMake Win32 Release 均可编译并 `--headless` 出图；改动用 `glut_extra_win32.cpp` 垫片和 `SetConsoleOutputCP(65001)`）；macOS 侧本轮未重验。
 - 灯光/阴影在 cabin 场景尚未启用；`buildShadowMap` 仍是旧单 mesh 路径；羊皮纸只有占位纹理。
 - 占位机位已实现；B 样条路线、暂停/回位仍未实现。
 - 7×4 布局是否加第 8 列待定（目前决定先不改）。

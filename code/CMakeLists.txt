@@ -22,6 +22,10 @@ elseif(WIN32)
     # 课程自带的 32 位 GLUT：third_party/glut/{INCLUDE,LIB,DLL}。
     # 用 VS 构建时平台必须选 Win32/x86，选 x64 会链接失败（LNK1112）。
     set(GLUT_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/third_party/glut")
+    target_sources(main PRIVATE glut_extra_win32.cpp)
+    # 仓库自带 glut32.lib 缺 __glut*WithExit 导出，禁用 atexit hack 改走普通入口；
+    # 缺的 glutKeyboardUpFunc / glutSpecialUpFunc 由 glut_extra_win32.cpp 转发。
+    target_compile_definitions(main PRIVATE GLUT_DISABLE_ATEXIT_HACK)
     target_include_directories(main PRIVATE "${GLUT_ROOT}/INCLUDE")
     target_link_directories(main PRIVATE "${GLUT_ROOT}/LIB")
     target_link_libraries(main PRIVATE opengl32 glu32 glut32)

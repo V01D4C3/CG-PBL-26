@@ -1943,7 +1943,15 @@ static void printHelp() {
 //---------------------------------------------------------------------------
 // 入口
 //---------------------------------------------------------------------------
+#if defined(_WIN32)
+// Windows 控制台默认代码页是 936(GBK)，而源码/字面量是 UTF-8，
+// 启动时切到 65001，否则中文日志/按键提示会乱码。MSVC 参数见 build_windows.bat 的 /utf-8。
+extern "C" __declspec(dllimport) int __stdcall SetConsoleOutputCP(unsigned int wCodePageID);
+#endif
 int main(int argc, char** argv) {
+#if defined(_WIN32)
+    SetConsoleOutputCP(65001);
+#endif
     bool headless = false;
     std::string outPath = "frame.ppm";
     float rx = 0, ry = 0, rz = 0;
