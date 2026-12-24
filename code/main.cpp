@@ -117,6 +117,7 @@ struct SceneObject {
     Model3D mesh;
     Matrix4 model = matIdentity();
     const Texture* texture = nullptr;
+    std::string id;          // 稳定 ID，实验日志/定位用（如 "plaque"）
     bool mirror = false;
     bool visible = true;
     bool receiveShadow = false;
@@ -126,6 +127,13 @@ static Model3D g_roomMesh;
 static Model3D g_gridMesh;
 static Model3D g_tableMesh;
 static Model3D g_parchmentMesh;
+static Model3D g_cabinetMesh;
+static Model3D g_mirrorMesh;
+static Model3D g_safeMesh;
+static Model3D g_lampMesh;
+static Model3D g_plaqueMesh;
+static Model3D g_doorMesh;
+static int g_plaquePose = 0;   // 0 = O2, 1 = O3
 static const float CELL_SIZE = 2.0f;
 static const float GRID_EYE_HEIGHT = 1.8f;
 static const float FREE_EYE_HEIGHT = 2.0f;
@@ -157,6 +165,23 @@ static bool g_moveKeys[256] = {false};
 static bool g_arrowKeys[4] = {false};  // 左/右/上/下
 static float g_mouseTurnAccum = 0.0f;
 
+// 第二周占位机位：P0 门内、P1 保险箱前、P2 桌前、P3 柜前。
+// 以后 B 做路线时可按实际展品位置再调；当前先用近似坐标让实验能跑。
+static const CabinCamera g_anchors[4] = {
+    {{13.0f, FREE_EYE_HEIGHT, 5.0f}, -HALF_PI, 0.0f},
+    {{11.0f, FREE_EYE_HEIGHT, 6.8f}, 1.67f, -0.54f},
+    {{5.0f, FREE_EYE_HEIGHT, 7.0f}, 0.0f, -0.30f},
+    {{9.0f, FREE_EYE_HEIGHT, 3.0f}, 0.60f, -0.17f}
+};
+
+// 草稿占位点（世界坐标）：后续换正式模型/位置时统一改这里。
+static const Vec3 Q_POSITION = {5.67f, 1.145f, 3.81f};      // 羊皮纸上的固定承影点
+static const Vec3 E_POSITION = {5.0f, 1.145f, 5.0f};        // 羊皮纸靠南的边
+static const Vec3 M_POSITION = {9.67f, 1.8f, 2.02f};        // 旧镜反射点
+static const Vec3 O2_POSITION = {5.34f, 2.0f, 3.42f};       // 木牌：灯与 Q 之间
+static const Vec3 O3_POSITION = {11.16f, 1.355f, 4.2f};     // 木牌：旧镜反射线上
+static const Vec3 LAMP_POSITION = {5.0f, 2.9f, 3.0f};       // 主灯位置
+
 // 模式切换、格点移动的相机平滑过渡。
 struct CameraTween {
     bool active = false;
@@ -182,6 +207,7 @@ static bool g_reflectionOn = true;
 static const float REFLECTION_K = 0.45f;
 static Texture g_texChecker;
 static Texture g_texTorus;
+static Texture g_texParchment;   // 草稿羊皮纸纹理
 static bool g_objReady = false;
 static std::string g_objPath;
 
@@ -407,16 +433,95 @@ static void buildTable(Model3D& table) {
 
 static void resetPlayerCamera();
 
-// 羊皮纸：暂时只是一块浅色平面，纹理后续再接。
+// 羊皮纸：草稿纹理 + UV；后续换成正式地图纹理时保持同样的 UV 约定即可。
 static void buildParchment(Model3D& parchment) {
     parchment = Model3D();
+    const float x0 = 1.70f * CELL_SIZE, x1 = 3.30f * CELL_SIZE;
+    const float z0 = 1.45f * CELL_SIZE, z1 = 2.55f * CELL_SIZE;
+    int firstVertex = (int)parchment.vertices.size();
     addQuadFace(parchment,
-                {1.70f * CELL_SIZE, 1.143f, 1.45f * CELL_SIZE},
-                {3.30f * CELL_SIZE, 1.143f, 1.45f * CELL_SIZE},
-                {3.30f * CELL_SIZE, 1.143f, 2.55f * CELL_SIZE},
-                {1.70f * CELL_SIZE, 1.143f, 2.55f * CELL_SIZE},
-                0, 1, 0, 0.82f, 0.74f, 0.58f);
+                {x0, 1.143f, z0}, {x1, 1.143f, z0},
+                {x1, 1.143f, z1}, {x0, 1.143f, z1},
+                0, 1, 0, 0.95f, 0.9f, 0.8f);
+    int faceIndex = (int)parchment.faces.size() - 1;
+    int firstUV = (int)parchment.uvs.size();
+    for (int i = 0; i < 4; ++i) {
+        const my_homogeneous_point& p = parchment.vertices[(size_t)(firstVertex + i)];
+        float u = (p.x - x0) / (x1 - x0);
+        float v = (p.z - z0) / (z1 - z0);
+        parchment.uvs.push_back(my_homogeneous_point(u, v, 0.0f, 0.0f));
+    }
+    parchment.faces[(size_t)faceIndex].vtIndices =
+        {firstUV, firstUV + 1, firstUV + 2, firstUV + 3};
     parchment.outwardNormals = true;
+}
+
+// 草稿白模：柜子、旧镜、保险箱、主灯、木牌、门。
+// 这些只是占位；后续替换成正式模型时保持对象 id 和世界坐标含义不变。
+static void buildCabinet(Model3D& cabinet) {
+    cabinet = Model3D();
+    addBoxFaces(cabinet, 8.0f, 12.0f, 0.0f, 1.9f, 0.0f, 2.0f,
+                0.30f, 0.22f, 0.14f);
+    cabinet.outwardNormals = true;
+}
+
+static void buildMirror(Model3D& mirror) {
+    mirror = Model3D();
+    addQuadFace(mirror,
+                {8.97f, 1.15f, 2.02f}, {10.37f, 1.15f, 2.02f},
+                {10.37f, 2.45f, 2.02f}, {8.97f, 2.45f, 2.02f},
+                0.0f, 0.0f, 1.0f, 0.55f, 0.72f, 0.78f);
+    mirror.outwardNormals = true;
+}
+
+static void buildSafe(Model3D& safe) {
+    safe = Model3D();
+    addBoxFaces(safe, 12.2f, 13.8f, 0.0f, 1.5f, 6.2f, 7.8f,
+                0.22f, 0.25f, 0.24f);
+    safe.outwardNormals = true;
+}
+
+static void buildLamp(Model3D& lamp) {
+    lamp = Model3D();
+    // 草稿灯罩 + 吊杆；D 以后用 LAMP_POSITION 作为点光源位置。
+    addBoxFaces(lamp, 4.75f, 5.25f, 2.78f, 3.02f, 2.75f, 3.25f,
+                0.75f, 0.62f, 0.38f);
+    addBoxFaces(lamp, 4.96f, 5.04f, 3.02f, 4.2f, 2.96f, 3.04f,
+                0.18f, 0.16f, 0.12f);
+    lamp.outwardNormals = true;
+}
+
+// 木牌网格以自身中心为原点，靠 SceneObject.model 放到 O2 或 O3。
+static void buildPlaque(Model3D& plaque) {
+    plaque = Model3D();
+    addBoxFaces(plaque, -0.4f, 0.4f, -0.03f, 0.03f, -0.4f, 0.4f,
+                0.55f, 0.36f, 0.20f);
+    plaque.outwardNormals = true;
+}
+
+static void buildDoor(Model3D& door) {
+    door = Model3D();
+    addBoxFaces(door, 13.90f, 13.99f, 0.0f, 2.2f, 4.2f, 5.8f,
+                0.24f, 0.17f, 0.11f);
+    door.outwardNormals = true;
+}
+
+static bool loadTextureAt(const char* name, Texture& tex);
+
+static SceneObject* findSceneObject(const std::string& id) {
+    for (size_t i = 0; i < g_scene.size(); ++i) {
+        if (g_scene[i].id == id) return &g_scene[i];
+    }
+    return nullptr;
+}
+
+// 同一块木牌的两个草稿位置：0 = O2（灯与 Q 之间），1 = O3（镜面反射线）。
+static void setPlaquePose(int pose) {
+    SceneObject* plaque = findSceneObject("plaque");
+    if (!plaque) return;
+    g_plaquePose = (pose == 1) ? 1 : 0;
+    const Vec3& p = g_plaquePose ? O3_POSITION : O2_POSITION;
+    plaque->model = matTranslate(p.x, p.y, p.z);
 }
 
 static void initCabinScene() {
@@ -424,38 +529,94 @@ static void initCabinScene() {
     buildGridGeometry(g_gridMesh);
     buildTable(g_tableMesh);
     buildParchment(g_parchmentMesh);
+    buildCabinet(g_cabinetMesh);
+    buildMirror(g_mirrorMesh);
+    buildSafe(g_safeMesh);
+    buildLamp(g_lampMesh);
+    buildPlaque(g_plaqueMesh);
+    buildDoor(g_doorMesh);
     g_scene.clear();
 
     SceneObject room;
     room.mesh = g_roomMesh;
     room.model = matIdentity();
+    room.id = "room";
     g_scene.push_back(room);
 
     SceneObject grid;
     grid.mesh = g_gridMesh;
     grid.model = matIdentity();
+    grid.id = "grid";
     g_scene.push_back(grid);
 
     SceneObject table;
     table.mesh = g_tableMesh;
     table.model = matIdentity();
+    table.id = "table";
     g_scene.push_back(table);
 
+    bool hasParchmentTex = loadTextureAt("parchment_draft.ppm", g_texParchment);
     SceneObject parchment;
     parchment.mesh = g_parchmentMesh;
     parchment.model = matIdentity();
+    parchment.id = "parchment";
+    parchment.texture = hasParchmentTex ? &g_texParchment : nullptr;
     g_scene.push_back(parchment);
+
+    SceneObject cabinet;
+    cabinet.mesh = g_cabinetMesh;
+    cabinet.id = "cabinet";
+    g_scene.push_back(cabinet);
+
+    SceneObject mirror;
+    mirror.mesh = g_mirrorMesh;
+    mirror.id = "mirror";
+    mirror.mirror = true;
+    g_scene.push_back(mirror);
+
+    SceneObject safe;
+    safe.mesh = g_safeMesh;
+    safe.id = "safe";
+    g_scene.push_back(safe);
+
+    SceneObject lamp;
+    lamp.mesh = g_lampMesh;
+    lamp.id = "lamp";
+    g_scene.push_back(lamp);
+
+    SceneObject plaque;
+    plaque.mesh = g_plaqueMesh;
+    plaque.id = "plaque";
+    g_scene.push_back(plaque);
+
+    SceneObject door;
+    door.mesh = g_doorMesh;
+    door.id = "door";
+    g_scene.push_back(door);
+
+    setPlaquePose(0);  // 默认 O2
 
     // P2 离桌子南边约 0.8 单位，近裁面需要调小，否则桌子前缘会被切掉。
     g_nearZ = 0.1f;
     resetPlayerCamera();
 
-    // 这一阶段先只看几何：不启用纹理、光照、阴影和反射。
+    // 草稿阶段：只开羊皮纸占位纹理；光照、阴影、反射仍关闭。
     g_lightingOn = false;
     g_shadowOn = false;
     g_reflectionOn = false;
-    g_textureOn = false;
+    g_textureOn = true;
     g_shadowDebug = false;
+
+    // 草稿坐标打印，方便 C/D/E 写实验日志时对照。
+    std::printf("[draft] Q=(%.2f,%.2f,%.2f) E=(%.2f,%.2f,%.2f) "
+                "M=(%.2f,%.2f,%.2f) O2=(%.2f,%.2f,%.2f) O3=(%.2f,%.2f,%.2f) "
+                "L=(%.2f,%.2f,%.2f)\n",
+                Q_POSITION.x, Q_POSITION.y, Q_POSITION.z,
+                E_POSITION.x, E_POSITION.y, E_POSITION.z,
+                M_POSITION.x, M_POSITION.y, M_POSITION.z,
+                O2_POSITION.x, O2_POSITION.y, O2_POSITION.z,
+                O3_POSITION.x, O3_POSITION.y, O3_POSITION.z,
+                LAMP_POSITION.x, LAMP_POSITION.y, LAMP_POSITION.z);
 }
 
 // 根据当前眼位和 yaw/pitch 构造视点矩阵；eye.y 由模式决定。
@@ -495,6 +656,9 @@ static bool canStand(float x, float z) {
     // 桌子占 x∈[1,4]、z∈[1,3]，按相机半径向外扩一圈。
     if (x > 1.0f * CELL_SIZE - r && x < 4.0f * CELL_SIZE + r &&
         z > 1.0f * CELL_SIZE - r && z < 3.0f * CELL_SIZE + r) return false;
+    // 草稿柜子和保险箱也先当实体障碍，避免自由模式穿模。
+    if (x > 8.0f - r && x < 12.0f + r && z > 0.0f - r && z < 2.0f + r) return false;
+    if (x > 12.2f - r && x < 13.8f + r && z > 6.2f - r && z < 7.8f + r) return false;
     return true;
 }
 
@@ -655,6 +819,18 @@ static void toggleMoveMode() {
     for (int i = 0; i < 4; ++i) g_arrowKeys[i] = false;
     g_mouseTurnAccum = 0.0f;
     std::printf("[模式] %s\n", g_moveMode == MOVE_FREE ? "自由" : "格点");
+}
+
+// 草稿固定机位：1=P0, 2=P1, 3=P2, 4=P3。切到机位时回到自由模式。
+static void goToAnchor(int idx) {
+    if (g_tween.active || idx < 0 || idx > 3) return;
+    g_moveMode = MOVE_FREE;
+    g_mouseTurnAccum = 0.0f;
+    for (int i = 0; i < 256; ++i) g_moveKeys[i] = false;
+    for (int i = 0; i < 4; ++i) g_arrowKeys[i] = false;
+    const CabinCamera& a = g_anchors[idx];
+    startCameraTween(a.eye, a.yaw, a.pitch, MODE_TWEEN_TIME);
+    std::printf("[机位] P%d\n", idx);
 }
 
 // 调试图：从房间上方看地板格子；只用于检查，不是最终机位。
@@ -1517,6 +1693,14 @@ static void keyboard(unsigned char key, int, int) {
         case 'r':
             resetPlayerCamera();
             break;
+        case '1': case '2': case '3': case '4':
+            if (!g_moveKeys[(int)key]) goToAnchor(key - '1');
+            g_moveKeys[(int)key] = true;
+            break;
+        case '5':
+            if (!g_moveKeys['5']) setPlaquePose(g_plaquePose ? 0 : 1);
+            g_moveKeys['5'] = true;
+            break;
         case 27:
             std::exit(0);
         default:
@@ -1720,6 +1904,8 @@ static void printHelp() {
             "鼠标左键拖动 自由模式转动视角；格点模式横向拖动触发 90° 转向\n"
             "R           回到 P2 固定机位\n"
             "F           切换：自由模式 / 格点模式\n"
+            "1-4         草稿机位 P0/P1/P2/P3（回到自由模式）\n"
+            "5           草稿木牌在 O2 / O3 间切换\n"
             "ESC         退出\n"
             "自由模式眼高 2.0；格点模式眼高 1.8、俯仰锁定 0\n"
             "格点模式 W/S 或 ↑/↓ 一次一格；A/D 或 ←/→ 平滑转 90°\n"

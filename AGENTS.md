@@ -4,7 +4,7 @@
 
 ## 1. 当前任务
 
-第二周目标：**P0–P3 固定机位 + B 样条参观路线 + 暂停/回位**。
+第二周目标：**P0–P3 固定机位 + B 样条参观路线 + 暂停/回位**。当前已先接入**占位机位、占位羊皮纸纹理和占位场景物**，让 C/D/E 可以开始做实验；B 的 B 样条路线、D 的真实灯光/阴影、E 的光追仍待实现。
 
 角色分工（A–E；具体人名与角色的对应待组内补）：
 
@@ -14,7 +14,7 @@
 - **D 实验二**：主灯 L、shadow map、移动木牌 O₂、Q 的阴影进出日志。
 - **E 实验三**：CPU 主射线 + 一次镜面反射、旧镜 M、移开 O₃ 命中保险箱、记录 R/ID/t/RGB。
 
-当前进度、计划和已知限制见根 `README.md`。**不要假设灯光、阴影、纹理、展品、路线已经完成**——目前这些基本都没有。
+当前进度、计划和已知限制见根 `README.md`。**不要假设灯光、阴影、正式纹理、3 个 OBJ 展品、路线已经完成**——目前只有占位物/占位纹理/占位机位。
 
 ## 2. 构建与验证
 
@@ -56,14 +56,16 @@ build\Release\main.exe
 ## 4. 代码地图（`code/`）
 
 - `main.cpp`
-  - 场景数据：`SceneObject { Model3D mesh; Matrix4 model; const Texture* texture; bool mirror; visible; receiveShadow; }`、`std::vector<SceneObject> g_scene`。
-  - 场景几何：`addQuadFace`（自动按目标法向修正绕序）、`addBoxFaces`、`buildRoomBox`、`buildGridGeometry`、`buildTable`、`buildParchment`、`initCabinScene`。
+  - 场景数据：`SceneObject { Model3D mesh; Matrix4 model; const Texture* texture; std::string id; bool mirror; visible; receiveShadow; }`、`std::vector<SceneObject> g_scene`。
+  - 场景几何：`addQuadFace`（自动按目标法向修正绕序）、`addBoxFaces`、`buildRoomBox`、`buildGridGeometry`、`buildTable`、`buildParchment`、`buildCabinet`、`buildMirror`、`buildSafe`、`buildLamp`、`buildPlaque`、`buildDoor`、`initCabinScene`。
+  - 对象查找/木牌：`findSceneObject(id)`、`setPlaquePose(0=O2,1=O3)`、`g_plaquePose`。
   - 相机：`CabinCamera { Vec3 eye; float yaw; float pitch; }`，`g_player`，`buildPlayerView`，`resetPlayerCamera`。
   - 移动：`enum MoveMode { MOVE_FREE, MOVE_GRID }`，`g_moveMode`，`canStand`，`updatePlayer`，`stepGrid`，`startGridTurn`，`startCameraTween`，`updateCameraTween`，`toggleMoveMode`。
-  - 输入：`keyboard` / `keyboardUp` / `special` / `specialUp` / `mouse` / `motion` / `cabinTimer`。
+  - 输入：`keyboard` / `keyboardUp` / `special` / `specialUp` / `mouse` / `motion` / `cabinTimer`；`1`–`4` 调 `goToAnchor(P0..P3)`，`5` 切换木牌 O2/O3。
   - 渲染：`renderMeshObject`（裁剪/投影/光栅/光照/纹理）、`renderScene`（按 `g_scene` 循环渲染）、`buildShadowMap`、`shadePoint`、`rayTriangle`、`shadeHit`、`reflectionColor`（后几个是旧船场景路径，cabin 模式当前没有用）。
   - 常量：`CELL_SIZE=2.0`、`ROOM_W=7*CELL_SIZE`、`ROOM_D=4*CELL_SIZE`、`ROOM_H=4.2`、`GRID_EYE_HEIGHT=1.8`、`FREE_EYE_HEIGHT=2.0`、`PLAYER_RADIUS=0.33`。
-  - 注意：`buildShadowMap`、`buildReflectionTris`、`reflectionColor` 仍是旧 Lesson12 单 mesh 逻辑；`g_cabinMode` 下灯光/阴影/纹理全部关闭（`g_lightingOn=false` 等）。
+  - 草稿机位 `g_anchors[4]`；草稿坐标 `Q_POSITION`、`E_POSITION`、`M_POSITION`、`O2_POSITION`、`O3_POSITION`、`LAMP_POSITION`（均在世界坐标）。
+  - 注意：`buildShadowMap`、`buildReflectionTris`、`reflectionColor` 仍是旧 Lesson12 单 mesh 逻辑；`g_cabinMode` 下灯光/阴影/反射仍关闭，羊皮纸占位纹理已开启（`g_textureOn=true`）。
 - `My_Grid.h`：`GridSegment`、`buildGridSegments`，硬编码 7 列 × 4 行（8 竖 + 5 横 = 13 条线）。
 - `My_3D_Display.h`：自写光栅化；`fillTriangleGouraud`、`fillTrianglePhong`、`fillPolygonET`；`RASTER_EDGE_EPS=1e-5f` 修复共享边漏色，不要删。
 - `My_Model3D.h` / `My_Obj_Loader.h`：面、顶点、OBJ 加载。
@@ -71,7 +73,7 @@ build\Release\main.exe
 - `My_Lighting.h` / `My_Shadow.h` / `My_Texture.h`：光照、阴影、PPM 纹理。
 - `My_Bezier.h` / `My_BSpline.h` / `My_Surface.h`：课程曲线/曲面求值（后续路线/门帘）。
 - `clip_utils.h`：Lesson5 二维线段裁剪/Bresenham（后续 2D 导航）。
-- `assets/`：旧船 `lilboatnowater.obj` 和旧纹理（当前未启用）。
+- `assets/`：旧船 `lilboatnowater.obj` 和旧纹理（当前未启用）；`parchment_draft.ppm` 是当前占位羊皮纸纹理。
 - `screenshots/`：所有预览/截图/headless 输出，不要放代码根目录。
 
 ## 5. 当前操作与状态（已实现）
@@ -81,8 +83,29 @@ build\Release\main.exe
 - 格点模式：`W/S` 或 `↑/↓` 一次一格；`A/D` 或 `←/→` 平滑转 90°；鼠标横向拖动超过阈值触发 90° 转向；俯仰锁 0；眼高 1.8。
 - 视角方向与角色方向共用同一个 `g_player.yaw`；当前没有独立 bodyYaw。
 - `F` 切换自由/格点，切换和走格/转向均用 `smootherstep`；格点只在四个 90° 朝向下。
-- 场景只使用纯色面，`g_lightingOn/g_shadowOn/g_reflectionOn/g_textureOn` 在 `initCabinScene` 里全设为 false；`g_nearZ=0.1`。
-- 没有 P0–P3、没有 B 样条路线、没有暂停/回位（路线相机）、没有二维导航。
+- 场景除羊皮纸占位纹理外都是纯色面；`g_lightingOn=false`、`g_shadowOn=false`、`g_reflectionOn=false`；`g_textureOn=true`；`g_nearZ=0.1`。
+- 已接入 `parchment_draft.ppm` 占位纹理和 UV。
+- `g_anchors[4]` 只是占位机位；`My_BSpline` 路线、暂停/回位、二维导航仍没有。
+
+### 草稿对象 ID（C/D/E 用 `findSceneObject`）
+
+| id | 说明 |
+|---|---|
+| `room` / `grid` / `table` / `parchment` | 基础场景 |
+| `cabinet` | 白模柜子 x[8,12] z[0,2] 高1.9 |
+| `mirror` | 白模旧镜竖面，法线 +Z，中心 M |
+| `safe` | 白模保险箱 x[12.2,13.8] z[6.2,7.8] 高1.5 |
+| `lamp` | 主灯占位几何；点光源位置用 `LAMP_POSITION` |
+| `plaque` | 可移动木牌；网格局部原点在中心，位置在 `model` 里 |
+| `door` | 门板占位 |
+
+### 草稿坐标
+
+- `Q=(5.67,1.145,3.81)`，`E=(5.00,1.145,5.00)`，`M=(9.67,1.80,2.02)`
+- `O2=(5.34,2.00,3.42)`，`O3=(11.16,1.355,4.20)`，`L=(5.00,2.90,3.00)`
+- 机位 P0=(13,2,5)、P1=(11,2,6.8)、P2=(5,2,7)、P3=(9,2,3)，对应 `g_anchors[0..3]`
+
+这些是占位近似值，替换正式模型/位置时请保持这些 id 和坐标约定（或同步更新 C/D/E 的日志）。
 
 ## 6. 协作规则
 
@@ -95,17 +118,17 @@ build\Release\main.exe
 
 ## 7. 第二周建议实现顺序
 
-1. **B**：先在 `main.cpp` 或新头文件里加 `CameraAnchor` 数据（eye / yaw / pitch），P0–P3 四组值，按键切换（建议数字键 1–4），复用 `startCameraTween` 平滑；`R` 回 P2。
-2. **B**：用 `My_BSpline.h` 在 P0→P1→P2→P3 上采样；路线运行时只按参数 s 更新相机，不重建采样；空格暂停/继续；结束后回 P2。
-3. **D**：让 `buildShadowMap` 支持遍历 `g_scene` 中投影对象；开启 `g_lightingOn`、`g_shadowOn`，先用现有的房间/桌子验证；再加主灯 L 和木牌 O₂。
-4. **A**：白模加柜子/保险箱/旧镜/主灯/木牌；确定 3 个 OBJ 名单；羊皮纸纹理；不要先抠材质。
-5. **C/E**：等对象和纹理到位后接入实验一/三；先写独立函数和日志，不直接改 `renderScene` 主流程。
+1. **B**：占位 `g_anchors[0..3]` 和 `1`–`4` 切换已接入；后续可按正式展品位置调整，并继续做路线。
+2. **B**：用 `My_BSpline.h` 在 P0→P1→P2→P3 上采样；路线运行时只按参数 s 更新相机，不重建采样；空格暂停/继续；结束后回 P2。机位锚点已用 `g_anchors` 占位，可调整。
+3. **D**：让 `buildShadowMap` 支持遍历 `g_scene` 中投影对象；开启 `g_lightingOn`、`g_shadowOn`，先用现有的房间/桌子验证；再加主灯 L（`LAMP_POSITION`）和木牌 O₂（`setPlaquePose(0)`）。
+4. **A**：占位白模、占位纹理和机位已接入；仍需确定 3 个 OBJ 名单、正式羊皮纸纹理、后续替换占位模型。
+5. **C/E**：占位纹理、羊皮纸 UV、旧镜/保险箱/木牌 O3、P1/P3 机位已可用；开始接入实验一/三，先写独立函数和日志，不直接改 `renderScene` 主流程。
 
 ## 8. 待解决问题（每次做完更新）
 
 - Windows Visual Studio 构建尚未在真实 Windows 上验证。
-- 灯光/阴影/纹理在 cabin 场景尚未启用；`buildShadowMap` 仍是旧单 mesh 路径。
-- 机位/路线/暂停/回位未实现。
+- 灯光/阴影在 cabin 场景尚未启用；`buildShadowMap` 仍是旧单 mesh 路径；羊皮纸只有占位纹理。
+- 占位机位已实现；B 样条路线、暂停/回位仍未实现。
 - 7×4 布局是否加第 8 列待定（目前决定先不改）。
 - 3 个 OBJ 展品名单与人员角色对应待确认。
 - AI 使用记录、每次改动前的预测和 `--headless` 验证结果需要补进个人记录。
