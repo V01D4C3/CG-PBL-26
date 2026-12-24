@@ -134,6 +134,15 @@ static Model3D g_lampMesh;
 static Model3D g_plaqueMesh;
 static Model3D g_doorMesh;
 static int g_plaquePose = 0;   // 0 = O2, 1 = O3
+static int g_plaquePoseOverride = -1;  // 命令行指定姿态：-1 用默认，0/1 强制覆盖
+
+// E 实验三：CPU 主射线 + 一次镜面反射（旧镜 M）。独立于光栅化主流程，
+// 只在显式开关（按键 'x' / 命令行 --raytrace）下跑，写日志记录 R/命中 ID/t/RGB。
+static bool g_raytraceDemo = false;
+static bool g_raytraceReported = false;   // 一次渲染帧内只跑一次，避免每帧刷屏
+static const float RAY_EPS = 1e-3f;
+static const float RAY_T_MAX = 40.0f;
+
 static const float CELL_SIZE = 2.0f;
 static const float GRID_EYE_HEIGHT = 1.8f;
 static const float FREE_EYE_HEIGHT = 2.0f;
@@ -1184,6 +1193,210 @@ static bool reflectionColor(const Vec3& P, const Vec3& N, float out[3]) {
 }
 
 //---------------------------------------------------------------------------
+// E 实验三：世界空间 CPU 光追（主射线 + 一次镜面反射，旧镜 M）
+//---------------------------------------------------------------------------
+// 世界空间三角形：顶点已乘对象 model，法向为世界空间面法向。
+struct RayTriW {
+    Vec3 a, b, c;
+    Vec3 n;
+    const SceneObject* obj;
+    float kd[3];
+};
+
+// 把 g_scene 里所有可见对象展开成世界空间三角形列表（可按 id 排除指定对象）。
+static std::vector<RayTriW> buildRayWorldTris(const std::string& excludeId) {
+    std::vector<RayTriW> tris;
+    for (const auto& obj : g_scene) {
+        if (!obj.visible) continue;
+        if (!excludeId.empty() && obj.id == excludeId) continue;
+        if (obj.mesh.vertices.empty() || obj.mesh.faces.empty()) continue;
+
+        std::vector<my_homogeneous_point> world =
+            applyModelTransform(obj.mesh.vertices, obj.model);
+
+        for (const Face& f : obj.mesh.faces) {
+            int n = (int)f.vIndices.size();
+            if (n < 3) continue;
+            for (int j = 1; j + 1 < n; ++j) {
+                int i0 = f.vIndices[0];
+                int i1 = f.vIndices[(size_t)j];
+                int i2 = f.vIndices[(size_t)j + 1];
+                Vec3 a = {world[(size_t)i0].x, world[(size_t)i0].y, world[(size_t)i0].z};
+                Vec3 b = {world[(size_t)i1].x, world[(size_t)i1].y, world[(size_t)i1].z};
+                Vec3 c = {world[(size_t)i2].x, world[(size_t)i2].y, world[(size_t)i2].z};
+                Vec3 n = vecNormalize(vecCross(vecSub(b, a), vecSub(c, a)));
+                RayTriW t;
+                t.a = a; t.b = b; t.c = c; t.n = n;
+                t.obj = &obj;
+                t.kd[0] = f.color[0]; t.kd[1] = f.color[1]; t.kd[2] = f.color[2];
+                tris.push_back(t);
+            }
+        }
+    }
+    return tris;
+}
+
+// 世界空间 Möller–Trumbore；命中返回 t、重心 u/v。
+static bool rayTriW(const Vec3& o, const Vec3& d, const RayTriW& tr,
+                    float& t, float& u, float& v) {
+    Vec3 e1 = vecSub(tr.b, tr.a);
+    Vec3 e2 = vecSub(tr.c, tr.a);
+    Vec3 h = vecCross(d, e2);
+    float det = vecDot(e1, h);
+    if (std::fabs(det) < 1e-8f) return false;
+    float inv = 1.0f / det;
+    Vec3 s = vecSub(o, tr.a);
+    u = inv * vecDot(s, h);
+    if (u < 0.0f || u > 1.0f) return false;
+    Vec3 q = vecCross(s, e1);
+    v = inv * vecDot(d, q);
+    if (v < 0.0f || u + v > 1.0f) return false;
+    t = inv * vecDot(e2, q);
+    return t > RAY_EPS && t < RAY_T_MAX;
+}
+
+struct RayHit {
+    bool hit = false;
+    float t = 0.0f;
+    Vec3 P = {0, 0, 0};
+    Vec3 N = {0, 0, 0};
+    const SceneObject* obj = nullptr;
+    float kd[3] = {0, 0, 0};
+};
+
+// 在三角形列表里找最近命中；excludeId 为空则不排除。
+static RayHit raycastWorld(const Vec3& o, const Vec3& d,
+                           const std::string& excludeId) {
+    RayHit best;
+    float bestT = RAY_T_MAX;
+    std::vector<RayTriW> tris = buildRayWorldTris(excludeId);
+    for (const RayTriW& tr : tris) {
+        float t, u, v;
+        if (rayTriW(o, d, tr, t, u, v) && t < bestT) {
+            bestT = t;
+            best.hit = true;
+            best.t = t;
+            best.P = {o.x + t * d.x, o.y + t * d.y, o.z + t * d.z};
+            best.N = tr.n;
+            best.obj = tr.obj;
+            best.kd[0] = tr.kd[0]; best.kd[1] = tr.kd[1]; best.kd[2] = tr.kd[2];
+        }
+    }
+    return best;
+}
+
+// 世界空间一次直接光着色（环境 + 两盏灯漫反射/高光），与 shadeHit 口径一致，
+// 只是把光源位置换成世界空间的 g_lightWorld / g_light2World。
+static void shadeHitWorld(const Vec3& P, const Vec3& N, const float kd[3], float c[3]) {
+    float ca[3];
+    shadeAmbient(LIGHT_IA, MAT_KA, ca);
+    for (int q = 0; q < 3; ++q) c[q] = ca[q];
+
+    Vec3 Vv = vecNormalize({-P.x, -P.y, -P.z});
+    Vec3 lps[2] = {g_lightWorld, g_light2World};
+    const float* ils[2] = {g_lightIl, g_light2Il};
+    for (int i = 0; i < 2; ++i) {
+        Vec3 L = vecNormalize(vecSub(lps[i], P));
+        float cd[3], cs[3];
+        shadeDiffuse(N, L, ils[i], kd, cd);
+        shadeSpecular(N, L, Vv, ils[i], MAT_KS, MAT_SHININESS, cs);
+        for (int q = 0; q < 3; ++q) c[q] += cd[q] + cs[q];
+    }
+}
+
+static const char* rayId(const RayHit& h) {
+    return h.hit ? h.obj->id.c_str() : "(none)";
+}
+
+// 打印一次反射命中结果：主射线方向 D、镜面法向 Nm、反射方向 R、
+// 命中对象 id / t / 命中点 P / 着色 RGB（0–1 与 0–255 两套）。
+static void reportReflection(const char* tag, const Vec3& M, const Vec3& Nm,
+                             const Vec3& D, const Vec3& R, const RayHit& rh) {
+    std::printf("\n[E 实验三 | %s]\n", tag);
+    std::printf("  镜面点 M = (%.3f, %.3f, %.3f)\n", M.x, M.y, M.z);
+    std::printf("  镜面法向 Nm = (%.3f, %.3f, %.3f)\n", Nm.x, Nm.y, Nm.z);
+    std::printf("  入射主射线 D = (%.3f, %.3f, %.3f)\n", D.x, D.y, D.z);
+    std::printf("  反射方向 R = D - 2(D·Nm)Nm = (%.3f, %.3f, %.3f)\n", R.x, R.y, R.z);
+    if (!rh.hit) {
+        std::printf("  反射未命中任何对象 (t = -\n");
+        return;
+    }
+    float rgb[3] = {0, 0, 0};
+    shadeHitWorld(rh.P, rh.N, rh.kd, rgb);
+    std::printf("  反射命中: id = %s, t = %.3f\n", rayId(rh), rh.t);
+    std::printf("  命中点 P = (%.3f, %.3f, %.3f)\n", rh.P.x, rh.P.y, rh.P.z);
+    std::printf("  Kd = (%.3f, %.3f, %.3f)\n", rh.kd[0], rh.kd[1], rh.kd[2]);
+    std::printf("  着色 RGB(0-1) = (%.4f, %.4f, %.4f)\n", rgb[0], rgb[1], rgb[2]);
+    std::printf("  着色 RGB(0-255) = (%d, %d, %d)\n",
+                toSRGB8(rgb[0]), toSRGB8(rgb[1]), toSRGB8(rgb[2]));
+}
+
+// 主流程：
+// 1) 从 P3 机位眼位出发做主射线，先确认命中旧镜 mirror（记录 M 点与镜法向）；
+// 2) 在 M 点按 R = D - 2(D·Nm)Nm 算一次反射；
+// 3) 分别在“O3 在位”和“移开 O3”两种情况下追踪反射射线，
+//    对比命中 id/t/RGB；反射方向 R 由 D、Nm 决定，与 O3 是否在位无关，因此两次 R 相同。
+static void runRaytraceExperiment3() {
+    // 主射线起点：P3 机位眼位；方向取 P3 相机朝向。
+    const CabinCamera& cam = g_anchors[3];    Vec3 eye = cam.eye;
+    float cp = std::cos(cam.pitch);
+    Vec3 D = vecNormalize({
+        std::sin(cam.yaw) * cp,
+        std::sin(cam.pitch),
+        -std::cos(cam.yaw) * cp
+    });
+
+    std::printf("\n========== E 实验三：CPU 主射线 + 一次镜面反射 ==========");
+    std::printf("\n[主射线] 眼位 E = (%.3f, %.3f, %.3f)  方向 D = (%.3f, %.3f, %.3f)\n",
+                eye.x, eye.y, eye.z, D.x, D.y, D.z);
+
+    // 第一步：主射线命中旧镜（不排除对象，取最近命中；镜面在最前）。
+    RayHit mirrorHit = raycastWorld(eye, D, "");
+    if (!mirrorHit.hit) {
+        std::printf("[E 实验三] 主射线未命中旧镜，无法在 M 点做反射；请检查 P3 机位朝向。\n");
+        return;
+    }
+    std::printf("[主射线] 命中旧镜: id = %s, t = %.3f, M = (%.3f, %.3f, %.3f)\n",
+                rayId(mirrorHit), mirrorHit.t, mirrorHit.P.x, mirrorHit.P.y, mirrorHit.P.z);
+
+    // 镜面法向：与入射方向取反侧（保证 Nm 朝向入射来向）。
+    Vec3 Nm = mirrorHit.N;
+    if (vecDot(Nm, vecSub(eye, mirrorHit.P)) < 0.0f) {
+        Nm = {-Nm.x, -Nm.y, -Nm.z};
+    }
+    Nm = vecNormalize(Nm);
+
+    // 反射方向 R = D - 2(D·N)N（D 为单位入射方向，N 为单位镜面法向）。
+    float dn = vecDot(D, Nm);
+    Vec3 R = vecNormalize({
+        D.x - 2.0f * dn * Nm.x,
+        D.y - 2.0f * dn * Nm.y,
+        D.z - 2.0f * dn * Nm.z
+    });
+
+    // 反射射线起点从镜面沿 R 偏移一个 EPS，避免自相交。
+    Vec3 oRefl = {
+        mirrorHit.P.x + RAY_EPS * R.x,
+        mirrorHit.P.y + RAY_EPS * R.y,
+        mirrorHit.P.z + RAY_EPS * R.z
+    };
+
+    // 情况 A：O3 在位（当前 g_scene 里 plaque 在 O2/O3，按当前姿态）。
+    RayHit reflOn = raycastWorld(oRefl, R, "");
+    reportReflection("O3 在位（当前场景）", mirrorHit.P, Nm, D, R, reflOn);
+
+    // 情况 B：移开木牌 plaque（从反射追踪里排除 plaque）。
+    RayHit reflOff = raycastWorld(oRefl, R, "plaque");
+    reportReflection("移开 O3（排除 plaque）", mirrorHit.P, Nm, D, R, reflOff);
+
+    // 结论对照：两次 R 相同；挡住反射线时命中 plaque，移开后应落到后方保险箱 safe。
+    std::printf("\n[对照] 反射方向 R 两次一致（由 D、Nm 决定，与遮挡物无关）；\n");
+    std::printf("[对照] O3 在位反射命中 = %s；移开 O3 后反射命中 = %s。\n",
+                rayId(reflOn), rayId(reflOff));
+    std::printf("==========================================================\n\n");
+}
+
+//---------------------------------------------------------------------------
 // 面渲染：M/V → 剔除 → 裁剪（位置+法向）→ 投影 → 顶点光照 → 平涂
 //---------------------------------------------------------------------------
 static void renderMeshObject(const Model3D& mesh, const Matrix4& M, const Matrix4& V,
@@ -1564,6 +1777,12 @@ static void renderScene() {
         renderMeshObject(g_planeMesh, matIdentity(), V, frustum, true, &g_texChecker, true);
     }
 
+    // E 实验三：CPU 光追反射日志（独立于光栅化；开关打开时跑一次）。
+    if (g_cabinMode && g_raytraceDemo && !g_raytraceReported) {
+        g_raytraceReported = true;
+        runRaytraceExperiment3();
+    }
+
     if (g_shadowDebug && !g_planeMesh.vertices.empty()) {
         int best = 0;
         float bestD = 1e30f;
@@ -1702,6 +1921,10 @@ static void keyboard(unsigned char key, int, int) {
         case '5':
             if (!g_moveKeys['5']) setPlaquePose(g_plaquePose ? 0 : 1);
             g_moveKeys['5'] = true;
+            break;
+        case 'x':
+            if (!g_moveKeys['x']) { g_raytraceReported = false; runRaytraceExperiment3(); }
+            g_moveKeys['x'] = true;
             break;
         case 27:
             std::exit(0);
@@ -1908,6 +2131,7 @@ static void printHelp() {
             "F           切换：自由模式 / 格点模式\n"
             "1-4         草稿机位 P0/P1/P2/P3（回到自由模式）\n"
             "5           草稿木牌在 O2 / O3 间切换\n"
+            "X           E 实验三：CPU 主射线 + 镜面反射日志（旧镜 M / 移开 O3 命中保险箱）\n"
             "ESC         退出\n"
             "自由模式眼高 2.0；格点模式眼高 1.8、俯仰锁定 0\n"
             "格点模式 W/S 或 ↑/↓ 一次一格；A/D 或 ←/→ 平滑转 90°\n"
@@ -1992,11 +2216,17 @@ int main(int argc, char** argv) {
         else if (a == "--noreflect") g_reflectionOn = false;
         else if (a == "--shadowdebug") g_shadowDebug = true;
         else if (a == "--gridview") g_gridView = true;
+        else if (a == "--raytrace") g_raytraceDemo = true;
+        else if (a == "--plaque" && i + 1 < argc) {
+            g_plaquePoseOverride = (argv[i + 1][0] == '1') ? 1 : 0;
+            ++i;
+        }
         else if (a == "--obj" && i + 1 < argc) g_objPath = argv[++i];
     }
 
     if (g_cabinMode) {
         initCabinScene();
+        if (g_plaquePoseOverride >= 0) setPlaquePose(g_plaquePoseOverride);
     } else {
         loadBoat();
         buildPlaneMesh();

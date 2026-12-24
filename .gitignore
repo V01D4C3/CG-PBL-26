@@ -6,3 +6,5 @@ code/build/
 *.exe
 *.pdb
 *.ilk
+*.obj
+code/GLUT32.DLL
