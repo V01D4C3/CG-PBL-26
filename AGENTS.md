@@ -1,0 +1,111 @@
+# AGENTS.md — 守林人的陈列室 PBL
+
+本文件写给协作 Agent。开始动手前先读本文件、仓库根目录 `README.md` 和 `code/README.md`。本仓库是课程个人/小组作业，最终每位成员都要能独立解释、运行和复现自己的模块。
+
+## 1. 当前任务
+
+第二周目标：**P0–P3 固定机位 + B 样条参观路线 + 暂停/回位**。
+
+角色分工（A–E；具体人名与角色的对应待组内补）：
+
+- **A 场景/主程序/集成**：3 个 OBJ 展品、场景表、对象 ID、纹理、M/V/P、交互、整体集成。
+- **B 曲面/路线**：B 样条路线、暂停/回指定机位、门帘自由曲面、2D 羊皮纸导航。
+- **C 实验一**：羊皮纸南边跨近平面，记录 e、新顶点 C、t、UV、纹理截断。
+- **D 实验二**：主灯 L、shadow map、移动木牌 O₂、Q 的阴影进出日志。
+- **E 实验三**：CPU 主射线 + 一次镜面反射、旧镜 M、移开 O₃ 命中保险箱、记录 R/ID/t/RGB。
+
+当前进度、计划和已知限制见根 `README.md`。**不要假设灯光、阴影、纹理、展品、路线已经完成**——目前这些基本都没有。
+
+## 2. 构建与验证
+
+macOS（作者本机已验证）：
+
+```bash
+cd code
+make
+./main --headless --out screenshots/check.ppm
+./main --headless --gridview --out screenshots/grid_check.ppm
+```
+
+Windows 原版 Visual Studio（源码可跨平台，但 Windows 分支尚未在真实 Windows 上验证）：
+
+```bat
+cmake -S . -B build -A Win32
+cmake --build build --config Release
+build\Release\main.exe
+```
+
+或运行 `build_windows.bat`（x86 Native Tools），或 VS 打开 `code` 文件夹、平台选 Win32/x86。课程 32 位 GLUT 在 `code/third_party/glut/`。
+
+规则：
+
+- `--headless` 不开窗口、只渲染一帧到 PPM；改完几何/相机先跑 headless 再开窗口。
+- 不要提交 `code/main`、`code/build/`、`*.exe`、`.DS_Store`。
+- 改完必须 `make`（或 CMake）成功并跑一次 headless；不要把编译失败的代码留在 `main`。
+
+## 3. 课程硬性约束（违反扣分）
+
+1. 显示只允许 `glBegin(GL_POINTS)` + `glColor3f` + `glVertex2i`；颜色与深度缓冲自己维护。
+2. 禁用 `gluLookAt` / `gluPerspective` / `glFrustum` / `glClipPlane`；禁用 `GL_CULL_FACE` / `GL_DEPTH_TEST`；禁用 `GL_LINES` / `GL_LINE_STRIP` / `GL_TRIANGLES` / `GL_POLYGON` / `glVertex3*`。
+3. 曲线曲面必须自写 Bernstein / Cox–de Boor；禁用 GLU/现成几何库。
+4. 复用已有模块（M、V、裁剪、投影、光栅、深度），不重写引擎，不新增第三方库。
+5. 控制点/采样参数变了才重建采样；相机/姿态变化只重算 V。
+6. C++11；目录沿用 `My_*.h`；`main.cpp` 主要负责场景初始化和交互调度；每帧不要大块 new。
+7. 所有提交内容必须能由学生本人解释；AI 使用情况要如实记录，不伪造数据/结果。
+
+## 4. 代码地图（`code/`）
+
+- `main.cpp`
+  - 场景数据：`SceneObject { Model3D mesh; Matrix4 model; const Texture* texture; bool mirror; visible; receiveShadow; }`、`std::vector<SceneObject> g_scene`。
+  - 场景几何：`addQuadFace`（自动按目标法向修正绕序）、`addBoxFaces`、`buildRoomBox`、`buildGridGeometry`、`buildTable`、`buildParchment`、`initCabinScene`。
+  - 相机：`CabinCamera { Vec3 eye; float yaw; float pitch; }`，`g_player`，`buildPlayerView`，`resetPlayerCamera`。
+  - 移动：`enum MoveMode { MOVE_FREE, MOVE_GRID }`，`g_moveMode`，`canStand`，`updatePlayer`，`stepGrid`，`startGridTurn`，`startCameraTween`，`updateCameraTween`，`toggleMoveMode`。
+  - 输入：`keyboard` / `keyboardUp` / `special` / `specialUp` / `mouse` / `motion` / `cabinTimer`。
+  - 渲染：`renderMeshObject`（裁剪/投影/光栅/光照/纹理）、`renderScene`（按 `g_scene` 循环渲染）、`buildShadowMap`、`shadePoint`、`rayTriangle`、`shadeHit`、`reflectionColor`（后几个是旧船场景路径，cabin 模式当前没有用）。
+  - 常量：`CELL_SIZE=2.0`、`ROOM_W=7*CELL_SIZE`、`ROOM_D=4*CELL_SIZE`、`ROOM_H=4.2`、`GRID_EYE_HEIGHT=1.8`、`FREE_EYE_HEIGHT=2.0`、`PLAYER_RADIUS=0.33`。
+  - 注意：`buildShadowMap`、`buildReflectionTris`、`reflectionColor` 仍是旧 Lesson12 单 mesh 逻辑；`g_cabinMode` 下灯光/阴影/纹理全部关闭（`g_lightingOn=false` 等）。
+- `My_Grid.h`：`GridSegment`、`buildGridSegments`，硬编码 7 列 × 4 行（8 竖 + 5 横 = 13 条线）。
+- `My_3D_Display.h`：自写光栅化；`fillTriangleGouraud`、`fillTrianglePhong`、`fillPolygonET`；`RASTER_EDGE_EPS=1e-5f` 修复共享边漏色，不要删。
+- `My_Model3D.h` / `My_Obj_Loader.h`：面、顶点、OBJ 加载。
+- `My_View_Transform.h` / `My_Projection3D.h` / `My_Frustum_Clip.h`：M/V、投影、六平面裁剪。
+- `My_Lighting.h` / `My_Shadow.h` / `My_Texture.h`：光照、阴影、PPM 纹理。
+- `My_Bezier.h` / `My_BSpline.h` / `My_Surface.h`：课程曲线/曲面求值（后续路线/门帘）。
+- `clip_utils.h`：Lesson5 二维线段裁剪/Bresenham（后续 2D 导航）。
+- `assets/`：旧船 `lilboatnowater.obj` 和旧纹理（当前未启用）。
+- `screenshots/`：所有预览/截图/headless 输出，不要放代码根目录。
+
+## 5. 当前操作与状态（已实现）
+
+- 7×4 房间（x∈[0,14], z∈[0,8], 高 4.2），桌子 x∈[2,8], z∈[2,6]，桌高 1.125；羊皮纸平面在 y≈1.143。
+- 自由模式：`W/S` 或 `↑/↓` 前进/后退，`A/D` 或 `←/→` 左/右转；鼠标控制 yaw + pitch；眼高 2.0。
+- 格点模式：`W/S` 或 `↑/↓` 一次一格；`A/D` 或 `←/→` 平滑转 90°；鼠标横向拖动超过阈值触发 90° 转向；俯仰锁 0；眼高 1.8。
+- 视角方向与角色方向共用同一个 `g_player.yaw`；当前没有独立 bodyYaw。
+- `F` 切换自由/格点，切换和走格/转向均用 `smootherstep`；格点只在四个 90° 朝向下。
+- 场景只使用纯色面，`g_lightingOn/g_shadowOn/g_reflectionOn/g_textureOn` 在 `initCabinScene` 里全设为 false；`g_nearZ=0.1`。
+- 没有 P0–P3、没有 B 样条路线、没有暂停/回位（路线相机）、没有二维导航。
+
+## 6. 协作规则
+
+- 开始前 `git pull`；改完只 `git add` 自己改的文件；提交信息写清楚（例如 `B: 添加 P0-P3 机位切换`）。
+- 不 `git push --force`、不 `git reset --hard` 后强推。
+- A 持有 `main.cpp` 的整体结构；B/C/D/E 尽量把模块拆成独立函数/头文件，改动前先在群里说明，避免同时改 `main.cpp`。
+- 修改相机/输入时保持两种模式可切换、`R` 回 P2、`F` 切模式、P2 机位可用；修改 7×4 布局前必须先确认（PPT 平面图、P0–P3、门/保险箱/柜子都会受影响）。
+- 先跑通 headless 再交；不要把只有 Windows / 只有 Mac 的代码路径弄坏。Windows 同学编译报错要贴出来，不隐藏。
+- 不反编译/复制游戏源码或素材；不引入第三方库。
+
+## 7. 第二周建议实现顺序
+
+1. **B**：先在 `main.cpp` 或新头文件里加 `CameraAnchor` 数据（eye / yaw / pitch），P0–P3 四组值，按键切换（建议数字键 1–4），复用 `startCameraTween` 平滑；`R` 回 P2。
+2. **B**：用 `My_BSpline.h` 在 P0→P1→P2→P3 上采样；路线运行时只按参数 s 更新相机，不重建采样；空格暂停/继续；结束后回 P2。
+3. **D**：让 `buildShadowMap` 支持遍历 `g_scene` 中投影对象；开启 `g_lightingOn`、`g_shadowOn`，先用现有的房间/桌子验证；再加主灯 L 和木牌 O₂。
+4. **A**：白模加柜子/保险箱/旧镜/主灯/木牌；确定 3 个 OBJ 名单；羊皮纸纹理；不要先抠材质。
+5. **C/E**：等对象和纹理到位后接入实验一/三；先写独立函数和日志，不直接改 `renderScene` 主流程。
+
+## 8. 待解决问题（每次做完更新）
+
+- Windows Visual Studio 构建尚未在真实 Windows 上验证。
+- 灯光/阴影/纹理在 cabin 场景尚未启用；`buildShadowMap` 仍是旧单 mesh 路径。
+- 机位/路线/暂停/回位未实现。
+- 7×4 布局是否加第 8 列待定（目前决定先不改）。
+- 3 个 OBJ 展品名单与人员角色对应待确认。
+- AI 使用记录、每次改动前的预测和 `--headless` 验证结果需要补进个人记录。
