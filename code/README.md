@@ -61,3 +61,35 @@ make
 - 格点内走一格也有平滑位移。
 
 步间动画使用先慢后快再慢的 smootherstep 曲线；模式切换约 0.38 秒，走格约 0.24 秒，转向约 0.22 秒。
+
+## Windows 同学怎么编译（原版 Visual Studio）
+
+当前 `Makefile` 是 macOS 专用的（clang++ + `-framework`）。Windows 上用 `CMakeLists.txt` 或 `build_windows.bat`。
+
+工程已经自带课程 Windows GLUT 包：`third_party/glut/{INCLUDE,LIB,DLL}`（32 位）。
+
+### 方式一：Visual Studio 打开文件夹（推荐）
+
+1. 退出 VS 后重新打开，文件 → 打开 → 文件夹，选 `code` 目录（能识别 `CMakeLists.txt`）。
+2. 配置时平台选 **x86 / Win32**，不要 x64（课程 GLUT 是 32 位）。
+3. 生成后运行 `main.exe`；`GLUT32.DLL` 和 `assets/` 会自动复制到 exe 旁边。
+
+### 方式二：命令行 CMake
+
+```bat
+cmake -S . -B build -A Win32
+cmake --build build --config Release
+build\Release\main.exe
+```
+
+### 方式三：x86 Native Tools Command Prompt
+
+双击运行 `build_windows.bat`，或在该命令行里输入它。它会用 `third_party\glut` 编出 `main.exe` 并复制 `GLUT32.DLL`。
+
+### 注意
+
+- 用课程的 32 位 GLUT 时，平台必须选 Win32/x86；
+- 源码是 UTF-8，MSVC 编译选项里必须带 `/utf-8`（CMake 和 bat 已加）；
+- 中文路径/空格遇到怪报错时，把工程放到纯英文路径；
+- 如果改用 freeglut x64，需要自己安装 freeglut 并改链接库；
+- Windows 分支还没在真实 Windows 上编译验证过，第一次编译有问题把报错发出来。

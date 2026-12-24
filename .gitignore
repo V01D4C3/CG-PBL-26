@@ -1,3 +1,8 @@
 .DS_Store
 code/main
 *.dSYM/
+code/build/
+.vs/
+*.exe
+*.pdb
+*.ilk
