@@ -129,10 +129,12 @@ static Model3D g_tableMesh;
 static Model3D g_parchmentMesh;
 static Model3D g_cabinetMesh;
 static Model3D g_mirrorMesh;
+static Model3D g_mirrorFrameMesh;
 static Model3D g_safeMesh;
 static Model3D g_lampMesh;
 static Model3D g_plaqueMesh;
 static Model3D g_doorMesh;
+static Model3D g_pieceMesh;
 static int g_plaquePose = 0;   // 0 = O2, 1 = O3
 static int g_plaquePoseOverride = -1;  // 命令行指定姿态：-1 用默认，0/1 强制覆盖
 
@@ -190,6 +192,11 @@ static const Vec3 M_POSITION = {9.67f, 1.8f, 1.70f};        // 旧镜反射点�
 static const Vec3 O2_POSITION = {5.34f, 2.0f, 3.42f};       // 木牌：灯与 Q 之间
 static const Vec3 O3_POSITION = {10.96f, 1.415f, 4.2f};     // 木牌：旧镜反射线上
 static const Vec3 LAMP_POSITION = {5.0f, 2.9f, 3.0f};       // 主灯位置
+// 人物棋子展品（OBJ）：立在羊皮纸西北角，避开 Q、E、灯到 Q 的光路和 P3 的镜面视线。
+static const Vec3 PIECE_POSITION = {4.10f, 1.143f, 3.25f};
+static const float PIECE_HEIGHT = 0.60f;
+// 旧镜：玻璃和镜框/底座/支架拆成两个 OBJ；缩放后让镜面中心仍在 M=(9.67,1.80,1.70)。
+static const Vec3 MIRROR_POSITION = {9.67f, 1.125f, 1.70f};
 
 // 模式切换、格点移动的相机平滑过渡。
 struct CameraTween {
@@ -216,7 +223,8 @@ static bool g_reflectionOn = true;
 static const float REFLECTION_K = 0.45f;
 static Texture g_texChecker;
 static Texture g_texTorus;
-static Texture g_texParchment;   // 草稿羊皮纸纹理
+static Texture g_texParchment;   // 羊皮纸纹理（ambientCG Paper005 Color）
+static Texture g_texRust;        // 镜框/底座的生锈金属纹理（Poly Haven rusty_metal_03）
 static bool g_objReady = false;
 static std::string g_objPath;
 
@@ -485,6 +493,87 @@ static void buildMirror(Model3D& mirror) {
     mirror.outwardNormals = true;
 }
 
+// 加载新的旧镜 OBJ：镜面与镜框/底座/支架拆成两个文件，按同一变换归一化。
+// 返回 false 时调用方回退到上面的占位白模。
+static bool buildMirrorModels(Model3D& glass, Model3D& frame) {
+    glass = Model3D();
+    frame = Model3D();
+    ObjLoadReport rep;
+    const char* dirs[] = {"assets/mirror/", "code/assets/mirror/", "../code/assets/mirror/"};
+    bool okGlass = false, okFrame = false;
+    for (const char* d : dirs) {
+        std::string g = std::string(d) + "mirror_glass.obj";
+        std::string f = std::string(d) + "mirror_frame.obj";
+        if (!okGlass) {
+            glass = Model3D();
+            if (loadObjFile(g.c_str(), glass, rep)) okGlass = true;
+        }
+        if (!okFrame) {
+            frame = Model3D();
+            if (loadObjFile(f.c_str(), frame, rep)) okFrame = true;
+        }
+        if (okGlass && okFrame) break;
+    }
+    if (!okGlass || !okFrame) {
+        std::printf("[OBJ] 旧镜加载失败（glass=%d frame=%d）：%s\n",
+                    okGlass ? 1 : 0, okFrame ? 1 : 0, rep.error.c_str());
+        return false;
+    }
+
+    float gmn[3], gmx[3], fmn[3], fmx[3];
+    computeModelBounds(glass, gmn, gmx);
+    computeModelBounds(frame, fmn, fmx);
+    float mn[3], mx[3];
+    for (int i = 0; i < 3; ++i) {
+        mn[i] = gmn[i] < fmn[i] ? gmn[i] : fmn[i];
+        mx[i] = gmx[i] > fmx[i] ? gmx[i] : fmx[i];
+    }
+    float height = mx[1] - mn[1];
+    float glassCenterY = 0.5f * (gmn[1] + gmx[1]);
+    float baseToGlass = glassCenterY - mn[1];  // 底面到镜面中心的高度
+    if (height < 1e-6f || baseToGlass < 1e-6f) return false;
+    // 按“镜面中心 y 落在 M_POSITION.y=1.80”确定缩放，同时底面贴柜顶。
+    float scale = (M_POSITION.y - MIRROR_POSITION.y) / baseToGlass;
+    // 以镜面的 x/z 中心为原点，使镜面平面落在 z=1.70。
+    float cx = 0.5f * (gmn[0] + gmx[0]);
+    float cz = 0.5f * (gmn[2] + gmx[2]);
+
+    for (auto& p : glass.vertices) {
+        p.x = (p.x - cx) * scale;
+        p.y = (p.y - mn[1]) * scale;
+        p.z = (p.z - cz) * scale;
+    }
+    for (auto& p : frame.vertices) {
+        p.x = (p.x - cx) * scale;
+        p.y = (p.y - mn[1]) * scale;
+        p.z = (p.z - cz) * scale;
+    }
+    // 镜面用冷色平板材质（真正的反射由 E 的光追/反射实验负责），
+    // 镜框/底座/支架用生锈金属纹理（纹理只乘漫反射，颜色保持中性）。
+    for (auto& f : glass.faces) {
+        f.color[0] = 0.62f;
+        f.color[1] = 0.80f;
+        f.color[2] = 0.88f;
+    }
+    for (auto& f : frame.faces) {
+        f.color[0] = 0.95f;
+        f.color[1] = 0.95f;
+        f.color[2] = 0.95f;
+    }
+    glass.outwardNormals = true;
+    frame.outwardNormals = true;
+
+    float worldGlassY = (glassCenterY - mn[1]) * scale + MIRROR_POSITION.y;
+    float worldGlassZ = (0.5f * (gmn[2] + gmx[2]) - cz) * scale + MIRROR_POSITION.z;
+    std::printf("[OBJ] mirror glass=%d面 frame=%d面 总高 %.3f -> %.3f "
+                "镜心世界坐标≈(%.3f, %.3f, %.3f)\n",
+                (int)glass.faces.size(), (int)frame.faces.size(),
+                height, height * scale,
+                MIRROR_POSITION.x + (0.5f * (gmn[0] + gmx[0]) - cx) * scale,
+                worldGlassY, worldGlassZ);
+    return true;
+}
+
 static void buildSafe(Model3D& safe) {
     safe = Model3D();
     addBoxFaces(safe, 12.2f, 13.8f, 0.0f, 1.5f, 6.2f, 7.8f,
@@ -512,9 +601,58 @@ static void buildPlaque(Model3D& plaque) {
 
 static void buildDoor(Model3D& door) {
     door = Model3D();
-    addBoxFaces(door, 13.90f, 13.99f, 0.0f, 2.2f, 4.2f, 5.8f,
+    // 门板白模：右墙 z∈[4.2,5.8]，原高 2.2，提高到 3.0。
+    const float DOOR_HEIGHT = 3.0f;
+    addBoxFaces(door, 13.90f, 13.99f, 0.0f, DOOR_HEIGHT, 4.2f, 5.8f,
                 0.24f, 0.17f, 0.11f);
     door.outwardNormals = true;
+}
+
+// 人物棋子展品：加载 Blender 导出的 OBJ，居中、底部对齐原点、缩放到桌面摆件高度。
+// 失败时返回 false，场景继续显示其他占位物，不会整体崩掉。
+static bool buildExhibitPiece(Model3D& piece) {
+    piece = Model3D();
+    ObjLoadReport rep;
+    const char* candidates[] = {
+        "assets/statue/statue.obj",
+        "code/assets/statue/statue.obj",
+        "../code/assets/statue/statue.obj"
+    };
+    const char* used = nullptr;
+    for (const char* c : candidates) {
+        piece = Model3D();
+        if (loadObjFile(c, piece, rep)) { used = c; break; }
+    }
+    if (!used) {
+        std::printf("[OBJ] 人物棋子加载失败：%s\n", rep.error.c_str());
+        return false;
+    }
+
+    float mn[3], mx[3];
+    computeModelBounds(piece, mn, mx);
+    float height = mx[1] - mn[1];
+    if (height < 1e-6f) {
+        std::printf("[OBJ] 人物棋子高度为 0\n");
+        return false;
+    }
+    float scale = PIECE_HEIGHT / height;
+    float cx = 0.5f * (mn[0] + mx[0]);
+    float cz = 0.5f * (mn[2] + mx[2]);
+    for (auto& p : piece.vertices) {
+        p.x = (p.x - cx) * scale;
+        p.y = (p.y - mn[1]) * scale;   // 底座最低点对齐 y=0
+        p.z = (p.z - cz) * scale;
+    }
+    for (auto& f : piece.faces) {
+        f.color[0] = 0.66f;
+        f.color[1] = 0.61f;
+        f.color[2] = 0.53f;
+    }
+    piece.outwardNormals = true;
+    std::printf("[OBJ] %s: %d 顶点, %d 面, 高 %.3f -> %.3f\n",
+                used, (int)piece.vertices.size(), (int)piece.faces.size(),
+                height, PIECE_HEIGHT);
+    return true;
 }
 
 static bool loadTextureAt(const char* name, Texture& tex);
@@ -541,7 +679,8 @@ static void initCabinScene() {
     buildTable(g_tableMesh);
     buildParchment(g_parchmentMesh);
     buildCabinet(g_cabinetMesh);
-    buildMirror(g_mirrorMesh);
+    bool mirrorObjReady = buildMirrorModels(g_mirrorMesh, g_mirrorFrameMesh);
+    if (!mirrorObjReady) buildMirror(g_mirrorMesh);  // 资产缺失时回退占位
     buildSafe(g_safeMesh);
     buildLamp(g_lampMesh);
     buildPlaque(g_plaqueMesh);
@@ -566,7 +705,7 @@ static void initCabinScene() {
     table.id = "table";
     g_scene.push_back(table);
 
-    bool hasParchmentTex = loadTextureAt("parchment_draft.ppm", g_texParchment);
+    bool hasParchmentTex = loadTextureAt("parchment.ppm", g_texParchment);
     SceneObject parchment;
     parchment.mesh = g_parchmentMesh;
     parchment.model = matIdentity();
@@ -579,11 +718,28 @@ static void initCabinScene() {
     cabinet.id = "cabinet";
     g_scene.push_back(cabinet);
 
-    SceneObject mirror;
-    mirror.mesh = g_mirrorMesh;
-    mirror.id = "mirror";
-    mirror.mirror = true;
-    g_scene.push_back(mirror);
+    if (mirrorObjReady) {
+        bool hasRustTex = loadTextureAt("mirror/rusty_metal_03_diff.ppm", g_texRust);
+        SceneObject mirror;
+        mirror.mesh = g_mirrorMesh;
+        mirror.id = "mirror";
+        mirror.mirror = true;
+        mirror.model = matTranslate(MIRROR_POSITION.x, MIRROR_POSITION.y, MIRROR_POSITION.z);
+        g_scene.push_back(mirror);
+
+        SceneObject mirrorFrame;
+        mirrorFrame.mesh = g_mirrorFrameMesh;
+        mirrorFrame.id = "mirror_frame";
+        mirrorFrame.texture = hasRustTex ? &g_texRust : nullptr;
+        mirrorFrame.model = mirror.model;
+        g_scene.push_back(mirrorFrame);
+    } else {
+        SceneObject mirror;
+        mirror.mesh = g_mirrorMesh;
+        mirror.id = "mirror";
+        mirror.mirror = true;
+        g_scene.push_back(mirror);
+    }
 
     SceneObject safe;
     safe.mesh = g_safeMesh;
@@ -604,6 +760,14 @@ static void initCabinScene() {
     door.mesh = g_doorMesh;
     door.id = "door";
     g_scene.push_back(door);
+
+    if (buildExhibitPiece(g_pieceMesh)) {
+        SceneObject piece;
+        piece.mesh = g_pieceMesh;
+        piece.id = "exhibit_piece";
+        piece.model = matTranslate(PIECE_POSITION.x, PIECE_POSITION.y, PIECE_POSITION.z);
+        g_scene.push_back(piece);
+    }
 
     setPlaquePose(0);  // 默认 O2
 
