@@ -893,7 +893,6 @@ static bool canStand(float x, float z) {
 // 每帧更新：WASD 平移，方向键转向；eye.y 永远固定。
 static void updatePlayer(float dt) {
     const float moveSpeed = 2.7f;  // 人物尺度不变，移动速度也不跟着格子放大
-    const float turnSpeed = 1.4f;
 
     // 格点模式的视角只按 90° 档位平滑切换，由方向键触发；这里不连续转。
     if (g_moveMode == MOVE_GRID) {
@@ -902,19 +901,19 @@ static void updatePlayer(float dt) {
         return;
     }
 
-    // 鼠标只负责俯仰；yaw 由 A/D 或左右方向键控制，角色和视角共用同一个 yaw。
-    float turn = (g_moveKeys['d'] ? 1.0f : 0.0f) -
-                 (g_moveKeys['a'] ? 1.0f : 0.0f) +
-                 (g_arrowKeys[1] ? 1.0f : 0.0f) -
-                 (g_arrowKeys[0] ? 1.0f : 0.0f);
-    g_player.yaw += turn * turnSpeed * dt;
-
+    // 自由模式：鼠标左键拖动负责转向/俯仰；左右键只做水平横移，不改变 yaw。
     float fwd = (g_moveKeys['w'] ? 1.0f : 0.0f) -
                 (g_moveKeys['s'] ? 1.0f : 0.0f) +
                 (g_arrowKeys[2] ? 1.0f : 0.0f) -
                 (g_arrowKeys[3] ? 1.0f : 0.0f);
-    float dx = std::sin(g_player.yaw) * fwd * moveSpeed * dt;
-    float dz = -std::cos(g_player.yaw) * fwd * moveSpeed * dt;
+    float strafe = (g_moveKeys['d'] ? 1.0f : 0.0f) -
+                   (g_moveKeys['a'] ? 1.0f : 0.0f) +
+                   (g_arrowKeys[1] ? 1.0f : 0.0f) -
+                   (g_arrowKeys[0] ? 1.0f : 0.0f);
+    float dx = (std::sin(g_player.yaw) * fwd +
+                std::cos(g_player.yaw) * strafe) * moveSpeed * dt;
+    float dz = (-std::cos(g_player.yaw) * fwd +
+                std::sin(g_player.yaw) * strafe) * moveSpeed * dt;
 
     float nx = g_player.eye.x + dx;
     float nz = g_player.eye.z + dz;
@@ -2355,7 +2354,7 @@ static void printHelp() {
         std::printf(
             "\n===== 守林人的陈列室：自由行动 =====\n"
             "W/S 或 ↑/↓  前进 / 后退\n"
-            "A/D 或 ←/→  左转 / 右转（视角和角色方向同步）\n"
+            "A/D 或 ←/→  自由模式：左右横移；格点模式：转 90°\n"
             "鼠标左键拖动 自由模式转动视角；格点模式横向拖动触发 90° 转向\n"
             "R           回到 P2 固定机位\n"
             "F           切换：自由模式 / 格点模式\n"
