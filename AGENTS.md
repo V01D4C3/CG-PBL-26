@@ -14,7 +14,7 @@
 - **D 实验二**：主灯 L、shadow map、移动木牌 O₂、Q 的阴影进出日志。
 - **E 实验三**：CPU 主射线 + 一次镜面反射、旧镜 M、移开 O₃ 命中保险箱、记录 R/ID/t/RGB。
 
-当前进度、计划和已知限制见根 `README.md`。**不要假设灯光、阴影、保险箱正式模型、路线已经完成**——目前有占位物、占位机位、2K 羊皮纸纹理，外加 2 个已接入的 OBJ 展品：人物棋子 `exhibit_piece` 和旧镜 `mirror`/`mirror_frame`。
+当前进度、计划和已知限制见根 `README.md`。**不要假设灯光、阴影、路线已经完成**——目前有占位物、占位机位、2K 羊皮纸纹理，外加 3 个已接入的 OBJ 展品：人物棋子 `exhibit_piece`、旧镜 `mirror`/`mirror_frame`、保险箱 `safe`。
 
 ## 2. 构建与验证
 
@@ -57,7 +57,7 @@ build\Release\main.exe
 
 - `main.cpp`
   - 场景数据：`SceneObject { Model3D mesh; Matrix4 model; const Texture* texture; std::string id; bool mirror; visible; receiveShadow; }`、`std::vector<SceneObject> g_scene`。
-  - 场景几何：`addQuadFace`（自动按目标法向修正绕序）、`addBoxFaces`、`buildRoomBox`、`buildGridGeometry`、`buildTable`、`buildParchment`、`buildCabinet`、`buildMirror`（占位回退）、`buildMirrorModels`（真实 OBJ）、`buildSafe`、`buildLamp`、`buildPlaque`、`buildDoor`、`initCabinScene`。
+  - 场景几何：`addQuadFace`（自动按目标法向修正绕序）、`addBoxFaces`、`buildRoomBox`、`buildGridGeometry`、`buildTable`、`buildParchment`、`buildCabinet`、`buildMirror`（占位回退）、`buildMirrorModels`（真实 OBJ）、`buildSafe`（占位回退）、`buildSafeObj`（真实 OBJ）、`buildLamp`、`buildPlaque`、`buildDoor`、`initCabinScene`。
   - 对象查找/木牌：`findSceneObject(id)`、`setPlaquePose(0=O2,1=O3)`、`g_plaquePose`。
   - 相机：`CabinCamera { Vec3 eye; float yaw; float pitch; }`，`g_player`，`buildPlayerView`，`resetPlayerCamera`。
   - 移动：`enum MoveMode { MOVE_FREE, MOVE_GRID }`，`g_moveMode`，`canStand`，`updatePlayer`，`stepGrid`，`startGridTurn`，`startCameraTween`，`updateCameraTween`，`toggleMoveMode`。
@@ -65,7 +65,7 @@ build\Release\main.exe
   - 渲染：`renderMeshObject`（裁剪/投影/光栅/光照/纹理）、`renderScene`（按 `g_scene` 循环渲染）、`buildShadowMap`、`shadePoint`、`rayTriangle`、`shadeHit`、`reflectionColor`（后几个是旧船场景路径，cabin 模式当前没有用）。
   - 实验三世界空间光追（E）：`RayTriW`、`buildRayWorldTris`、`rayTriW`、`RayHit`、`raycastWorld`、`shadeHitWorld`（用 `eye-P` 作视点向量）、`reportReflection`、`runRaytraceExperiment3`；`--raytrace` / `--plaque 1` / 窗口 `X` 触发；详见 `code/E实验三_光追反射日志.md`。
   - 常量：`CELL_SIZE=2.0`、`ROOM_W=7*CELL_SIZE`、`ROOM_D=4*CELL_SIZE`、`ROOM_H=4.2`、`GRID_EYE_HEIGHT=1.8`、`FREE_EYE_HEIGHT=2.0`、`PLAYER_RADIUS=0.33`。
-  - 草稿机位 `g_anchors[4]`；草稿坐标 `Q_POSITION`、`E_POSITION`、`M_POSITION`、`O2_POSITION`、`O3_POSITION`、`LAMP_POSITION`、`PIECE_POSITION`、`MIRROR_POSITION`（均在世界坐标）。
+  - 草稿机位 `g_anchors[4]`；草稿坐标 `Q_POSITION`、`E_POSITION`、`M_POSITION`、`O2_POSITION`、`O3_POSITION`、`LAMP_POSITION`、`PIECE_POSITION`、`MIRROR_POSITION`、`SAFE_POSITION`（均在世界坐标）。
   - 注意：`buildShadowMap`、`buildReflectionTris`、`reflectionColor` 仍是旧 Lesson12 单 mesh 逻辑；`g_cabinMode` 下灯光/阴影/反射仍关闭，羊皮纸 2K 纹理已开启（`g_textureOn=true`）。
 - `My_Grid.h`：`GridSegment`、`buildGridSegments`，硬编码 7 列 × 4 行（8 竖 + 5 横 = 13 条线）。
 - `My_3D_Display.h`：自写光栅化；`fillTriangleGouraud`、`fillTrianglePhong`、`fillPolygonET`；`RASTER_EDGE_EPS=1e-5f` 修复共享边漏色，不要删。
@@ -75,6 +75,7 @@ build\Release\main.exe
 - `My_Bezier.h` / `My_BSpline.h` / `My_Surface.h`：课程曲线/曲面求值（后续路线/门帘）。
 - `clip_utils.h`：Lesson5 二维线段裁剪/Bresenham（后续 2D 导航）。
 - `assets/`：旧船 `lilboatnowater.obj` 和旧纹理（当前未启用）；`parchment.ppm` 是当前 2K 羊皮纸纹理（源图在 `assets/parchment/Paper005_Color.png`，ambientCG Paper005，CC0）；`assets/statue/` 是人物棋子展品（`statue.obj`、`statue.mtl`、Blender 源文件 `statue.blend`），许可见根目录 `CREDITS.md`。
+- `assets/safe/`：`safetybox.obj`（用户在 Blender 编辑后导出的保险箱，136 顶点/117 面，高 1.238 -> 1.5）、`safetybox.mtl`；`source/Safe.fbx` 是原始模型；许可 CC0，见 `CREDITS.md`。
 - `assets/mirror/`：`mirror_glass.obj`（镜面，只含原 mirror 对象内部 4 面的小连通块）、`mirror_frame.obj`（原 mirror 对象外框 154 面 + 立杆 34 面 + 底座 34 面，共 222 面）、`rusty_metal_03_diff.ppm`（1K 锈金属颜色图，源图 `.jpg`）；`source/` 保留原始 `mirror.obj/mtl/blend/fbx`。原模型 CC0 by Isa Lousberg；锈纹理 Poly Haven CC0，见 `CREDITS.md`。
 - `buildMirrorModels()`：加载镜面/镜框两个 OBJ，按“镜面中心 y 落在 1.80、底面贴柜顶”计算缩放（总高约 1.151），并以镜面 x/z 中心为原点（使镜面 z=1.70），保持 M=(9.67,1.80,1.70) 不变；镜面 id=`mirror`、`mirror=true`、冷色单色材质；镜框 id=`mirror_frame`、贴 `rusty_metal_03_diff.ppm`；模型缺失时回退旧的 `buildMirror` 占位。**不要把镜框前面/侧面的 154 面误放进 glass，否则会像镜面一样变成冷色。**
 - 展品：`buildExhibitPiece()` 加载 `assets/statue/statue.obj`，归一化到底部中心、高 0.60，id=`exhibit_piece`，位置 `PIECE_POSITION=(4.10,1.143,3.25)`；加载失败只打印日志、不影响其他场景。
@@ -100,7 +101,7 @@ build\Release\main.exe
 | `cabinet` | 白模柜子 x[8,12] z[0,2] 高1.125（与桌子同高） |
 | `mirror` | 旧镜**镜面** OBJ（`assets/mirror/mirror_glass.obj`），冷色单色材质、不贴锈纹理；竖面，法线 +Z，中心 M=(9.67,1.80,1.70) |
 | `mirror_frame` | 旧镜**镜框+底座+支架** OBJ（`assets/mirror/mirror_frame.obj`），贴 `assets/mirror/rusty_metal_03_diff.ppm` |
-| `safe` | 白模保险箱 x[12.2,13.8] z[6.2,7.8] 高1.5 |
+| `safe` | 保险箱展品 OBJ（`assets/safe/safetybox.obj`，源 `source/Safe.fbx`）；高 1.5，居中放在 `(13.0,0,7.0)`，底面贴地；`buildSafeObj()` 加载失败时回退白模 |
 | `lamp` | 主灯占位几何；点光源位置用 `LAMP_POSITION` |
 | `plaque` | 可移动木牌；网格局部原点在中心，位置在 `model` 里 |
 | `door` | 门板白模（代码生成，`buildDoor()`，右墙 z∈[4.2,5.8]，x∈[13.90,13.99]，高 3.0） |
@@ -147,9 +148,9 @@ ver1 ── A 改文件1 ── A 提交并 push
 1. **B**：占位 `g_anchors[0..3]` 和 `1`–`4` 切换已接入；后续可按正式展品位置调整，并继续做路线。
 2. **B**：用 `My_BSpline.h` 在 P0→P1→P2→P3 上采样；路线运行时只按参数 s 更新相机，不重建采样；空格暂停/继续；结束后回 P2。机位锚点已用 `g_anchors` 占位，可调整。
 3. **D**：让 `buildShadowMap` 支持遍历 `g_scene` 中投影对象；开启 `g_lightingOn`、`g_shadowOn`，先用现有的房间/桌子验证；再加主灯 L（`LAMP_POSITION`）和木牌 O₂（`setPlaquePose(0)`）。
-4. **A**：占位白模、2K 羊皮纸纹理、机位、人物棋子展品（`exhibit_piece`）和旧镜展品（`mirror`+`mirror_frame`）已接入；仍需把保险箱从占位方盒换成正式 OBJ，后续替换其余占位模型。
+4. **A**：占位白模、2K 羊皮纸纹理、机位、人物棋子展品（`exhibit_piece`）、旧镜展品（`mirror`+`mirror_frame`）和保险箱展品（`safe`，`assets/safe/safetybox.obj`）已接入；3 个 OBJ 展品已齐，后续替换其余占位模型/统一主题。
    已完成对 E 实验三提交的审查修复（`.gitignore`、世界空间视点向量、O3 姿态、X 重复日志），记录见 `code/E实验三_光追反射日志.md` 第 8 节。
-5. **C/E**：2K 羊皮纸纹理、羊皮纸 UV、真实旧镜（`mirror`+`mirror_frame`）/保险箱占位/木牌 O3、P1/P3 机位已可用；开始接入实验一/三，先写独立函数和日志，不直接改 `renderScene` 主流程。
+5. **C/E**：2K 羊皮纸纹理、羊皮纸 UV、真实旧镜（`mirror`+`mirror_frame`）/正式保险箱 OBJ（`safe`）/木牌 O3、P1/P3 机位已可用；开始接入实验一/三，先写独立函数和日志，不直接改 `renderScene` 主流程。
 
 ## 8. 待解决问题（每次做完更新）
 
@@ -158,5 +159,5 @@ ver1 ── A 改文件1 ── A 提交并 push
 - 占位机位已实现；B 样条路线、暂停/回位仍未实现。
 - E 实验三已接入并修复；E 待办见 `code/E实验三_光追反射日志.md` 第 9 节（Windows 复测、正式保险箱复测、完整同机位光追等）。
 - 7×4 布局是否加第 8 列待定（目前决定先不改）。
-- 3 个 OBJ 展品名单与人员角色对应待确认（目前已有 `exhibit_piece` 和 `mirror` 旧镜；保险箱仍是白模）。
+- 3 个 OBJ 展品已齐（`exhibit_piece`、`mirror`、`safe`）；人员角色对应待确认。
 - AI 使用记录、每次改动前的预测和 `--headless` 验证结果需要补进个人记录。

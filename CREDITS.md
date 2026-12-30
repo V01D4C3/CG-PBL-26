@@ -21,3 +21,9 @@ Mirror by Isa Lousberg (CC0 / Public Domain) via Poly Pizza: https://poly.pizza/
 Rusty Metal 03 by Poly Haven (CC0): https://polyhaven.com/a/rusty_metal_03
 
 本项目使用其 Diffuse 颜色贴图（从 4K 缩到 1K 转为 PPM），只贴在旧镜的镜框、底座和支架上，不贴在镜面上。
+
+## 保险箱（Safe）
+
+Safe by CreativeTrio (CC0 1.0 / Public Domain) via Poly Pizza: https://poly.pizza/m/N4egHD2Vms
+
+本项目将其作为保险箱展品；在 Blender 中编辑并导出为 `assets/safe/safetybox.obj`，接入时统一缩放、居中并放到房间右下角（`safe`，位置 (13.0, 0, 7.0)，高 1.5）。

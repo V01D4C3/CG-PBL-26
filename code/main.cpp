@@ -197,6 +197,9 @@ static const Vec3 PIECE_POSITION = {4.10f, 1.143f, 3.25f};
 static const float PIECE_HEIGHT = 0.60f;
 // 旧镜：玻璃和镜框/底座/支架拆成两个 OBJ；缩放后让镜面中心仍在 M=(9.67,1.80,1.70)。
 static const Vec3 MIRROR_POSITION = {9.67f, 1.125f, 1.70f};
+// 保险箱展品（OBJ）：放在右下角，高 1.5，底面贴地。
+static const Vec3 SAFE_POSITION = {13.0f, 0.0f, 7.0f};
+static const float SAFE_HEIGHT = 1.5f;
 
 // 模式切换、格点移动的相机平滑过渡。
 struct CameraTween {
@@ -581,6 +584,52 @@ static void buildSafe(Model3D& safe) {
     safe.outwardNormals = true;
 }
 
+// 保险箱展品 OBJ：居中、底部对齐原点、缩放到高 1.5；失败返回 false 由调用方回退占位方块。
+static bool buildSafeObj(Model3D& safe) {
+    safe = Model3D();
+    ObjLoadReport rep;
+    const char* candidates[] = {
+        "assets/safe/safetybox.obj",
+        "code/assets/safe/safetybox.obj",
+        "../code/assets/safe/safetybox.obj"
+    };
+    const char* used = nullptr;
+    for (const char* c : candidates) {
+        safe = Model3D();
+        if (loadObjFile(c, safe, rep)) { used = c; break; }
+    }
+    if (!used) {
+        std::printf("[OBJ] 保险箱加载失败：%s\n", rep.error.c_str());
+        return false;
+    }
+    float mn[3], mx[3];
+    computeModelBounds(safe, mn, mx);
+    float height = mx[1] - mn[1];
+    if (height < 1e-6f) {
+        std::printf("[OBJ] 保险箱高度为 0\n");
+        return false;
+    }
+    float scale = SAFE_HEIGHT / height;
+    float cx = 0.5f * (mn[0] + mx[0]);
+    float cz = 0.5f * (mn[2] + mx[2]);
+    for (auto& p : safe.vertices) {
+        p.x = (p.x - cx) * scale;
+        p.y = (p.y - mn[1]) * scale;
+        p.z = (p.z - cz) * scale;
+    }
+    // 暂用统一的金属灰绿色；贴图/主题以后统一调。
+    for (auto& f : safe.faces) {
+        f.color[0] = 0.30f;
+        f.color[1] = 0.34f;
+        f.color[2] = 0.33f;
+    }
+    safe.outwardNormals = true;
+    std::printf("[OBJ] %s: %d 顶点, %d 面, 高 %.3f -> %.3f\n",
+                used, (int)safe.vertices.size(), (int)safe.faces.size(),
+                height, SAFE_HEIGHT);
+    return true;
+}
+
 static void buildLamp(Model3D& lamp) {
     lamp = Model3D();
     // 草稿灯罩 + 吊杆；D 以后用 LAMP_POSITION 作为点光源位置。
@@ -681,7 +730,8 @@ static void initCabinScene() {
     buildCabinet(g_cabinetMesh);
     bool mirrorObjReady = buildMirrorModels(g_mirrorMesh, g_mirrorFrameMesh);
     if (!mirrorObjReady) buildMirror(g_mirrorMesh);  // 资产缺失时回退占位
-    buildSafe(g_safeMesh);
+    bool safeObjReady = buildSafeObj(g_safeMesh);
+    if (!safeObjReady) buildSafe(g_safeMesh);  // 资产缺失时回退占位
     buildLamp(g_lampMesh);
     buildPlaque(g_plaqueMesh);
     buildDoor(g_doorMesh);
@@ -743,6 +793,9 @@ static void initCabinScene() {
 
     SceneObject safe;
     safe.mesh = g_safeMesh;
+    safe.model = safeObjReady
+        ? matTranslate(SAFE_POSITION.x, SAFE_POSITION.y, SAFE_POSITION.z)
+        : matIdentity();
     safe.id = "safe";
     g_scene.push_back(safe);
 

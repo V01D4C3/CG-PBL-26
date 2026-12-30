@@ -1,6 +1,6 @@
 # PBL / 守林人的陈列室
 
-本目录从 `Lesson12` 复制，当前已完成房间 box、7×4 地面格子、3×2 桌子、羊皮纸平面、自由/格点两种参观模式，以及第二周的草稿占位物（柜子、旧镜、保险箱、主灯、木牌、门）、2K 羊皮纸纹理和 P0–P3 占位机位。
+本目录从 `Lesson12` 复制，当前已完成房间 box、7×4 地面格子、3×2 桌子、羊皮纸平面、自由/格点两种参观模式，以及第二周占位物（柜子、主灯、木牌、门等；旧镜和保险箱已换正式 OBJ）、2K 羊皮纸纹理和 P0–P3 占位机位。
 
 ## 运行
 
@@ -22,6 +22,7 @@ make
 - 默认场景是 7×4 格房间、3×2 桌子（桌面高 1.125）和桌上羊皮纸平面。
 - 已接入人物棋子展品：`assets/statue/statue.obj`，id `exhibit_piece`，高 0.60，位于羊皮纸西北角 `(4.10, 1.143, 3.25)`；许可 CC-BY 见根目录 `CREDITS.md`。
 - 已接入旧镜展品：`assets/mirror/mirror_glass.obj`（id `mirror`，冷色镜面，不贴锈纹理）与 `assets/mirror/mirror_frame.obj`（id `mirror_frame`，镜框/底座/支架，贴 `rusty_metal_03_diff.ppm` 生锈金属）；镜心 M=(9.67,1.80,1.70)，立在柜顶。
+- 已接入保险箱展品：`assets/safe/safetybox.obj`，id `safe`，高 1.5，放在 `(13.0, 0, 7.0)`，当前统一金属灰绿色（主题/贴图后续再调）。
 - 羊皮纸已接 2K 纸纹理（`assets/parchment.ppm`，源图 `assets/parchment/Paper005_Color.png`）和 UV；其余物体是纯色。光照、阴影、光栅化反射仍关闭；近裁面为 0.1。
 - E 实验三 CPU 光追已接入：`./main --headless --raytrace --out screenshots/e3_o3on.ppm`，或在窗口中按 `X`；报告见 `E实验三_光追反射日志.md`（含修复记录和 E 待办）。
 - 按 `F` 在自由模式和格点模式之间切换。
