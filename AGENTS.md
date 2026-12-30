@@ -4,7 +4,7 @@
 
 ## 1. 当前任务
 
-第二周目标：**P0–P3 固定机位 + B 样条参观路线 + 暂停/回位**。当前已接入占位机位、2K 羊皮纸纹理、人物棋子/旧镜展品、实验三光追（E，已审查修复）；B 的 B 样条路线、D 的真实灯光/阴影、C 的过近平面实验仍待实现。
+第二周目标：**P0–P3 固定机位 + B 样条参观路线 + 暂停/回位**。当前已接入占位机位、2K 羊皮纸纹理、人物棋子/旧镜/保险箱展品、B 样条自动导览（A 暂补）和实验三光追（E，已审查修复）；B 的门帘自由曲面/2D 导航、D 的真实灯光/阴影、C 的过近平面实验仍待实现。
 
 角色分工（A–E；具体人名与角色的对应待组内补）：
 
@@ -14,7 +14,7 @@
 - **D 实验二**：主灯 L、shadow map、移动木牌 O₂、Q 的阴影进出日志。
 - **E 实验三**：CPU 主射线 + 一次镜面反射、旧镜 M、移开 O₃ 命中保险箱、记录 R/ID/t/RGB。
 
-当前进度、计划和已知限制见根 `README.md`。**不要假设灯光、阴影、路线已经完成**——目前有占位物、占位机位、2K 羊皮纸纹理，外加 3 个已接入的 OBJ 展品：人物棋子 `exhibit_piece`、旧镜 `mirror`/`mirror_frame`、保险箱 `safe`。
+当前进度、计划和已知限制见根 `README.md`。**不要假设灯光、阴影、门帘自由曲面、2D 导航、C 实验已经完成**——目前有占位物、占位机位、2K 羊皮纸纹理，外加 3 个已接入的 OBJ 展品：人物棋子 `exhibit_piece`、旧镜 `mirror`/`mirror_frame`、保险箱 `safe`。
 
 ## 2. 构建与验证
 
@@ -61,7 +61,8 @@ build\Release\main.exe
   - 对象查找/木牌：`findSceneObject(id)`、`setPlaquePose(0=O2,1=O3)`、`g_plaquePose`。
   - 相机：`CabinCamera { Vec3 eye; float yaw; float pitch; }`，`g_player`，`buildPlayerView`，`resetPlayerCamera`。
   - 移动：`enum MoveMode { MOVE_FREE, MOVE_GRID }`，`g_moveMode`，`canStand`，`updatePlayer`，`stepGrid`，`startGridTurn`，`startCameraTween`，`updateCameraTween`，`toggleMoveMode`。
-  - 输入：`keyboard` / `keyboardUp` / `special` / `specialUp` / `mouse` / `motion` / `cabinTimer`；`1`–`4` 调 `goToAnchor(P0..P3)`，`5` 切换木牌 O2/O3。
+  - 路线（B 模块暂由 A 补）：`RouteWaypoint`、`RouteSample`、`buildRouteSamples()`（P0→P1→P2→绕桌路点→P3，分段三次 B 样条，初始化时采样一次）、`setCameraFromRouteS()`、`startTour()`、`stopTour()`、`updateRouteCamera()`；状态 `g_routeActive/g_routePaused/g_routeS/g_routeLength`。`T` 开始/退出、空格暂停/继续、`R` 回 P2（同时退出路线）。
+  - 输入：`keyboard` / `keyboardUp` / `special` / `specialUp` / `mouse` / `motion` / `cabinTimer`；`1`–`4` 调 `goToAnchor(P0..P3)`，`5` 切换木牌 O2/O3，`T` 开始自动导览，空格暂停/继续。
   - 渲染：`renderMeshObject`（裁剪/投影/光栅/光照/纹理）、`renderScene`（按 `g_scene` 循环渲染）、`buildShadowMap`、`shadePoint`、`rayTriangle`、`shadeHit`、`reflectionColor`（后几个是旧船场景路径，cabin 模式当前没有用）。
   - 实验三世界空间光追（E）：`RayTriW`、`buildRayWorldTris`、`rayTriW`、`RayHit`、`raycastWorld`、`shadeHitWorld`（用 `eye-P` 作视点向量）、`reportReflection`、`runRaytraceExperiment3`；`--raytrace` / `--plaque 1` / 窗口 `X` 触发；详见 `code/E实验三_光追反射日志.md`。
   - 常量：`CELL_SIZE=2.0`、`ROOM_W=7*CELL_SIZE`、`ROOM_D=4*CELL_SIZE`、`ROOM_H=4.2`、`GRID_EYE_HEIGHT=1.8`、`FREE_EYE_HEIGHT=2.0`、`PLAYER_RADIUS=0.33`。
@@ -90,7 +91,7 @@ build\Release\main.exe
 - `F` 切换自由/格点，切换和走格/转向均用 `smootherstep`；格点只在四个 90° 朝向下。
 - 场景除羊皮纸 2K 纹理外都是纯色面；`g_lightingOn=false`、`g_shadowOn=false`、`g_reflectionOn=false`；`g_textureOn=true`；`g_nearZ=0.1`。
 - 已接入 `parchment.ppm` 纸纹理和 UV。
-- `g_anchors[4]` 只是占位机位；`My_BSpline` 路线、暂停/回位、二维导航仍没有。
+- `g_anchors[4]` 是自动路线路点；自动导览已接入（分段三次 B 样条，绕桌点 `(9.30, 2.0, 6.60)`，总长 16.91，129 个预采样点）；`T` 开始/退出、空格暂停/继续、`R` 回 P2。二维导航仍未做。
 - E 的 `--raytrace` / `X` 已能用：固定 P3 眼位 → 命中 `mirror` → 一次反射；O3 在位命中 `plaque`，移开 O3 命中 `safe`；实验期间若木牌在 O2 会临时摆到 O3 后恢复。
 
 ### 草稿对象 ID（C/D/E 用 `findSceneObject`）
@@ -146,7 +147,7 @@ ver1 ── A 改文件1 ── A 提交并 push
 ## 7. 第二周建议实现顺序
 
 1. **B**：占位 `g_anchors[0..3]` 和 `1`–`4` 切换已接入；后续可按正式展品位置调整，并继续做路线。
-2. **B**：用 `My_BSpline.h` 在 P0→P1→P2→P3 上采样；路线运行时只按参数 s 更新相机，不重建采样；空格暂停/继续；结束后回 P2。机位锚点已用 `g_anchors` 占位，可调整。
+2. **B**：路线已接入（A 暂补），见 `buildRouteSamples`/`updateRouteCamera`；B 后续可从正式机位/门帘位置调整控制点，并负责门帘自由曲面与 2D 导航。
 3. **D**：让 `buildShadowMap` 支持遍历 `g_scene` 中投影对象；开启 `g_lightingOn`、`g_shadowOn`，先用现有的房间/桌子验证；再加主灯 L（`LAMP_POSITION`）和木牌 O₂（`setPlaquePose(0)`）。
 4. **A**：占位白模、2K 羊皮纸纹理、机位、人物棋子展品（`exhibit_piece`）、旧镜展品（`mirror`+`mirror_frame`）和保险箱展品（`safe`，`assets/safe/safetybox.obj`）已接入；3 个 OBJ 展品已齐，后续替换其余占位模型/统一主题。
    已完成对 E 实验三提交的审查修复（`.gitignore`、世界空间视点向量、O3 姿态、X 重复日志），记录见 `code/E实验三_光追反射日志.md` 第 8 节。
@@ -156,7 +157,7 @@ ver1 ── A 改文件1 ── A 提交并 push
 
 - Windows 构建已在真实 Windows 上验证（2026-12-24：`build_windows.bat` 与 CMake Win32 Release 均可编译并 `--headless` 出图；改动用 `glut_extra_win32.cpp` 垫片和 `SetConsoleOutputCP(65001)`）；macOS 侧本轮未重验。
 - 灯光/阴影在 cabin 场景尚未启用；`buildShadowMap` 仍是旧单 mesh 路径；羊皮纸已换 2K 纸纹理。
-- 占位机位已实现；B 样条路线、暂停/回位仍未实现。
+- 占位机位和 B 样条自动导览已实现；门帘自由曲面、2D 导航仍未实现。
 - E 实验三已接入并修复；E 待办见 `code/E实验三_光追反射日志.md` 第 9 节（Windows 复测、正式保险箱复测、完整同机位光追等）。
 - 7×4 布局是否加第 8 列待定（目前决定先不改）。
 - 3 个 OBJ 展品已齐（`exhibit_piece`、`mirror`、`safe`）；人员角色对应待确认。

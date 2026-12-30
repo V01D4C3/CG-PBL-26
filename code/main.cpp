@@ -12,6 +12,7 @@
 #include "My_Texture.h"
 #include "My_View_Transform.h"
 #include "My_Grid.h"
+#include "My_BSpline.h"
 
 #include <chrono>
 #include <cmath>
@@ -201,6 +202,13 @@ static const Vec3 MIRROR_POSITION = {9.67f, 1.125f, 1.70f};
 static const Vec3 SAFE_POSITION = {13.0f, 0.0f, 7.0f};
 static const float SAFE_HEIGHT = 1.5f;
 
+// 参观路线绕开桌子的中间路点（P2→P3 之间），以及路线播放参数。
+static const CabinCamera g_routeDetour = {
+    {9.30f, FREE_EYE_HEIGHT, 6.60f}, 0.24f, -0.20f
+};
+static const float ROUTE_SPEED = 1.4f;      // 世界单位/秒
+static const int ROUTE_SEG_SAMPLES = 32;    // 每段三次 B 样条的采样数
+
 // 模式切换、格点移动的相机平滑过渡。
 struct CameraTween {
     bool active = false;
@@ -214,6 +222,25 @@ struct CameraTween {
     float toPitch = 0.0f;
 };
 static CameraTween g_tween;
+
+// 预采样的路线点：位置 + 朝向 + 累计弧长。控制点/采样参数变化才重建。
+struct RouteSample {
+    Vec3 eye;
+    float yaw;
+    float pitch;
+    float dist;
+};
+struct RouteWaypoint {
+    Vec3 pos;
+    float yaw;
+    float pitch;
+};
+static std::vector<RouteSample> g_routeSamples;
+static float g_routeLength = 0.0f;
+static bool g_routeBuilt = false;
+static bool g_routeActive = false;
+static bool g_routePaused = false;
+static float g_routeS = 0.0f;
 
 // 全局光照：地面一次镜面反射
 struct SceneTri {
@@ -452,6 +479,7 @@ static void buildTable(Model3D& table) {
 }
 
 static void resetPlayerCamera();
+static void buildRouteSamples();
 
 // 羊皮纸：草稿纹理 + UV；后续换成正式地图纹理时保持同样的 UV 约定即可。
 static void buildParchment(Model3D& parchment) {
@@ -827,6 +855,7 @@ static void initCabinScene() {
     // P2 离桌子南边约 0.8 单位，近裁面需要调小，否则桌子前缘会被切掉。
     g_nearZ = 0.1f;
     resetPlayerCamera();
+    buildRouteSamples();
 
     // 草稿阶段：只开羊皮纸占位纹理；光照、阴影、反射仍关闭。
     g_lightingOn = false;
@@ -866,6 +895,9 @@ static Matrix4 buildPlayerView() {
 
 static void resetPlayerCamera() {
     g_tween.active = false;
+    g_routeActive = false;
+    g_routePaused = false;
+    g_routeS = 0.0f;
     g_player.eye = {2.5f * CELL_SIZE,
                     g_moveMode == MOVE_GRID ? GRID_EYE_HEIGHT : FREE_EYE_HEIGHT,
                     3.5f * CELL_SIZE};  // P2
@@ -1030,7 +1062,7 @@ static void startGridTurn(int dir) {
 }
 
 static void toggleMoveMode() {
-    if (g_tween.active) return;
+    if (g_tween.active || g_routeActive) return;
     if (g_moveMode == MOVE_FREE) {
         g_moveMode = MOVE_GRID;
         float tx = 0.0f, tz = 0.0f;
@@ -1050,6 +1082,11 @@ static void toggleMoveMode() {
 
 // 草稿固定机位：1=P0, 2=P1, 3=P2, 4=P3。切到机位时回到自由模式。
 static void goToAnchor(int idx) {
+    if (g_routeActive) {
+        g_routeActive = false;
+        g_routePaused = false;
+        g_moveMode = MOVE_FREE;
+    }
     if (g_tween.active || idx < 0 || idx > 3) return;
     g_moveMode = MOVE_FREE;
     g_mouseTurnAccum = 0.0f;
@@ -1058,6 +1095,151 @@ static void goToAnchor(int idx) {
     const CabinCamera& a = g_anchors[idx];
     startCameraTween(a.eye, a.yaw, a.pitch, MODE_TWEEN_TIME);
     std::printf("[机位] P%d\n", idx);
+}
+
+static float shortestYawDelta(float from, float to) {
+    const float TWO_PI = 6.283185307179586f;
+    float d = to - from;
+    while (d > 3.141592653589793f) d -= TWO_PI;
+    while (d < -3.141592653589793f) d += TWO_PI;
+    return d;
+}
+
+// 预采样参观路线：P0→P1→P2→绕桌路点→P3。
+// 每段用 4 个控制点的夹持三次 B 样条（等价三次 Bézier）；
+// 位置控制点由 Catmull-Rom 切线生成，朝向按最短角度差平滑插值。
+// 只在初始化/控制点变化时调用，运行时只按弧长 s 取采样，不重建。
+static void buildRouteSamples() {
+    g_routeSamples.clear();
+    g_routeLength = 0.0f;
+    g_routeBuilt = false;
+    g_routeActive = false;
+    g_routePaused = false;
+    g_routeS = 0.0f;
+
+    std::vector<RouteWaypoint> wp;
+    wp.push_back({g_anchors[0].eye, g_anchors[0].yaw, g_anchors[0].pitch});
+    wp.push_back({g_anchors[1].eye, g_anchors[1].yaw, g_anchors[1].pitch});
+    wp.push_back({g_anchors[2].eye, g_anchors[2].yaw, g_anchors[2].pitch});
+    wp.push_back({g_routeDetour.eye, g_routeDetour.yaw, g_routeDetour.pitch});
+    wp.push_back({g_anchors[3].eye, g_anchors[3].yaw, g_anchors[3].pitch});
+    const int n = (int)wp.size();
+
+    // Catmull-Rom 切线：内点 (P_{i+1}-P_{i-1})/2，端点取相邻差。
+    std::vector<Vec3> tang((size_t)n);
+    for (int i = 0; i < n; ++i) {
+        if (i == 0) tang[i] = vecSub(wp[1].pos, wp[0].pos);
+        else if (i == n - 1) tang[i] = vecSub(wp[n - 1].pos, wp[n - 2].pos);
+        else {
+            Vec3 d = vecSub(wp[i + 1].pos, wp[i - 1].pos);
+            tang[i] = {d.x * 0.5f, d.y * 0.5f, d.z * 0.5f};
+        }
+    }
+
+    // 夹持三次 B 样条的节点向量（等价于 4 控制点的三次 Bézier）。
+    std::vector<float> knots;
+    knots.push_back(0.0f); knots.push_back(0.0f); knots.push_back(0.0f); knots.push_back(0.0f);
+    knots.push_back(1.0f); knots.push_back(1.0f); knots.push_back(1.0f); knots.push_back(1.0f);
+
+    float unwrappedYaw = wp[0].yaw;
+    float dist = 0.0f;
+    Vec3 lastPos = wp[0].pos;
+    for (int seg = 0; seg + 1 < n; ++seg) {
+        Vec3 a = wp[seg].pos, b = wp[seg + 1].pos;
+        Vec3 ma = tang[seg], mb = tang[seg + 1];
+        std::vector<my_homogeneous_point> cps(4);
+        cps[0] = {a.x, a.y, a.z, 1.0f};
+        cps[1] = {a.x + ma.x / 3.0f, a.y + ma.y / 3.0f, a.z + ma.z / 3.0f, 1.0f};
+        cps[2] = {b.x - mb.x / 3.0f, b.y - mb.y / 3.0f, b.z - mb.z / 3.0f, 1.0f};
+        cps[3] = {b.x, b.y, b.z, 1.0f};
+
+        float toYaw = unwrappedYaw + shortestYawDelta(unwrappedYaw, wp[seg + 1].yaw);
+        for (int k = 0; k <= ROUTE_SEG_SAMPLES; ++k) {
+            if (seg > 0 && k == 0) continue;  // 上一段终点已是同一路点
+            float t = (float)k / (float)ROUTE_SEG_SAMPLES;
+            my_homogeneous_point p = evalBSpline(cps, 3, knots, t);
+            float s = t * t * t * (t * (t * 6.0f - 15.0f) + 10.0f);
+            RouteSample rs;
+            rs.eye = {p.x, p.y, p.z};
+            rs.yaw = unwrappedYaw + (toYaw - unwrappedYaw) * s;
+            rs.pitch = wp[seg].pitch + (wp[seg + 1].pitch - wp[seg].pitch) * s;
+            if (!g_routeSamples.empty()) {
+                Vec3 d = vecSub(rs.eye, lastPos);
+                float len = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+                dist += len;
+            }
+            rs.dist = dist;
+            g_routeSamples.push_back(rs);
+            lastPos = rs.eye;
+        }
+        unwrappedYaw = toYaw;
+    }
+    g_routeLength = g_routeSamples.empty() ? 0.0f : g_routeSamples.back().dist;
+    g_routeBuilt = !g_routeSamples.empty();
+    std::printf("[路线] B 样条采样 %d 点，路径长 %.2f：P0→P1→P2→绕桌点(%.1f,%.1f)→P3\n",
+                (int)g_routeSamples.size(), g_routeLength,
+                g_routeDetour.eye.x, g_routeDetour.eye.z);
+}
+
+static void setCameraFromRouteS(float s) {
+    if (g_routeSamples.empty()) return;
+    if (s <= 0.0f) { g_routeS = 0.0f; s = 0.0f; }
+    if (s >= g_routeLength) { s = g_routeLength; g_routeS = g_routeLength; }
+
+    size_t i = 0;
+    while (i + 1 < g_routeSamples.size() &&
+           g_routeSamples[i + 1].dist < s) ++i;
+    if (i + 1 >= g_routeSamples.size()) i = g_routeSamples.size() - 2;
+    const RouteSample& a = g_routeSamples[i];
+    const RouteSample& b = g_routeSamples[i + 1];
+    float span = b.dist - a.dist;
+    float u = (span > 1e-8f) ? (s - a.dist) / span : 0.0f;
+    if (u < 0.0f) u = 0.0f;
+    if (u > 1.0f) u = 1.0f;
+    g_player.eye = {
+        a.eye.x + (b.eye.x - a.eye.x) * u,
+        a.eye.y + (b.eye.y - a.eye.y) * u,
+        a.eye.z + (b.eye.z - a.eye.z) * u
+    };
+    g_player.yaw = a.yaw + (b.yaw - a.yaw) * u;
+    g_player.pitch = a.pitch + (b.pitch - a.pitch) * u;
+}
+
+static void startTour() {
+    if (!g_routeBuilt || g_routeActive || g_tween.active) return;
+    g_moveMode = MOVE_FREE;
+    g_tween.active = false;
+    for (int i = 0; i < 256; ++i) g_moveKeys[i] = false;
+    for (int i = 0; i < 4; ++i) g_arrowKeys[i] = false;
+    g_mouseTurnAccum = 0.0f;
+    g_routeActive = true;
+    g_routePaused = false;
+    g_routeS = 0.0f;
+    setCameraFromRouteS(0.0f);
+    std::printf("[路线] 自动导览开始：P0→P1→P2→P3；空格暂停/继续，T 退出，R 回 P2\n");
+}
+
+static void stopTour() {
+    if (!g_routeActive) return;
+    g_routeActive = false;
+    g_routePaused = false;
+    g_moveMode = MOVE_FREE;
+    std::printf("[路线] 已退出自动导览（当前机位保留）\n");
+}
+
+static void updateRouteCamera(float dt) {
+    if (!g_routeActive) return;
+    if (!g_routePaused) g_routeS += ROUTE_SPEED * dt;
+    if (g_routeS >= g_routeLength) {
+        g_routeS = g_routeLength;
+        setCameraFromRouteS(g_routeS);
+        g_routeActive = false;
+        g_routePaused = false;
+        g_moveMode = MOVE_FREE;
+        std::printf("[路线] 到达 P3，自动导览结束；按 R 回 P2，按 T 重新开始\n");
+        return;
+    }
+    setCameraFromRouteS(g_routeS);
 }
 
 // 调试图：从房间上方看地板格子；只用于检查，不是最终机位。
@@ -2119,6 +2301,30 @@ static void reshape(int w, int h) {
 static void keyboard(unsigned char key, int, int) {
     if (g_cabinMode) {
         if (key >= 'A' && key <= 'Z') key = (unsigned char)(key - 'A' + 'a');
+        if (g_routeActive) {
+            if (key == ' ') {
+                if (!g_moveKeys[' ']) {
+                    g_routePaused = !g_routePaused;
+                    std::printf("[路线] %s\n", g_routePaused ? "暂停" : "继续");
+                }
+                g_moveKeys[' '] = true;
+            } else if (key == 't') {
+                if (!g_moveKeys['t']) stopTour();
+                g_moveKeys['t'] = true;
+            } else if (key == 'r') {
+                resetPlayerCamera();
+            } else if (key == 'x') {
+                if (!g_moveKeys['x']) {
+                    g_raytraceReported = true;
+                    runRaytraceExperiment3();
+                }
+                g_moveKeys['x'] = true;
+            } else if (key == 27) {
+                std::exit(0);
+            }
+            glutPostRedisplay();
+            return;
+        }
         switch (key) {
         case 'w': case 's':
             if (g_moveMode == MOVE_GRID && !g_moveKeys[(int)key]) {
@@ -2135,6 +2341,10 @@ static void keyboard(unsigned char key, int, int) {
         case 'f':
             if (!g_moveKeys['f']) toggleMoveMode();
             g_moveKeys['f'] = true;
+            break;
+        case 't':
+            if (!g_moveKeys['t']) startTour();
+            g_moveKeys['t'] = true;
             break;
         case 'r':
             resetPlayerCamera();
@@ -2226,6 +2436,7 @@ static void keyboardUp(unsigned char key, int, int) {
 
 static void special(int key, int, int) {
     if (g_cabinMode) {
+        if (g_routeActive) return;
         if (g_moveMode == MOVE_GRID) {
             if (key == GLUT_KEY_LEFT && !g_arrowKeys[0]) {
                 g_arrowKeys[0] = true;
@@ -2299,7 +2510,7 @@ static void motion(int x, int y) {
     lastMouseY = y;
 
     if (g_cabinMode) {
-        if (g_tween.active) {
+        if (g_tween.active || g_routeActive) {
             g_mouseTurnAccum = 0.0f;
             glutPostRedisplay();
             return;
@@ -2342,7 +2553,8 @@ static void motion(int x, int y) {
 
 static void cabinTimer(int) {
     if (g_cabinMode && !g_gridView) {
-        if (g_tween.active) updateCameraTween(0.016f);
+        if (g_routeActive) updateRouteCamera(0.016f);
+        else if (g_tween.active) updateCameraTween(0.016f);
         else updatePlayer(0.016f);
     }
     glutPostRedisplay();
@@ -2358,12 +2570,15 @@ static void printHelp() {
             "鼠标左键拖动 自由模式转动视角；格点模式横向拖动触发 90° 转向\n"
             "R           回到 P2 固定机位\n"
             "F           切换：自由模式 / 格点模式\n"
+            "T           开始 B 样条自动导览（P0→P1→P2→P3）\n"
+            "空格        自动导览中暂停 / 继续\n"
             "1-4         草稿机位 P0/P1/P2/P3（回到自由模式）\n"
             "5           草稿木牌在 O2 / O3 间切换\n"
             "X           E 实验三：CPU 主射线 + 镜面反射日志（旧镜 M / 移开 O3 命中保险箱）\n"
             "ESC         退出\n"
             "自由模式眼高 2.0；格点模式眼高 1.8、俯仰锁定 0\n"
             "格点模式 W/S 或 ↑/↓ 一次一格；A/D 或 ←/→ 平滑转 90°\n"
+            "自动导览中按 T 退出、按 R 回 P2；结束后停在 P3\n"
             "模式切换、走格、转向都有先慢后快再慢的平滑过渡\n"
             "==================================\n");
         return;
