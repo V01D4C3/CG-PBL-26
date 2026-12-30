@@ -91,7 +91,7 @@ static float g_light2Il[3] = {1.0f, 0.65f, 0.35f};
 // Shadow map：从光源看场景的深度图。
 // 存的是光源空间线性深度 D=-z_light，比较时用 D，bias 的单位就是世界单位。
 static const int SHADOW_SIZE = 1024;
-static const float LIGHT_PROJ_D = -1.5f;   // 光源投影面，控制光源 FOV（越小越广）
+static float g_lightProjD = -1.5f;   // 光源投影面，控制光源 FOV（越小越广）
 static const float SHADOW_BIAS = 0.05f;
 static std::vector<float> g_shadowMap;
 static std::vector<float> g_shadowMap2;
@@ -102,9 +102,18 @@ static Matrix4 g_light2CameraToLight = matIdentity();
 
 static float g_lightIl[3] = {1.0f, 1.0f, 1.0f};
 static const float LIGHT_IA[3] = {0.2f, 0.2f, 0.2f};
+static float g_ambientIl[3] = {0.2f, 0.2f, 0.2f};   // cabin 模式改为很低的冷色环境光，legacy 保持原值
 static const float MAT_KA[3] = {0.1f, 0.1f, 0.1f};
 static const float MAT_KS[3] = {0.2f, 0.2f, 0.2f};
 static const float MAT_SHININESS = 32.0f;   // 高光指数，越大亮斑越集中
+// cabin 模式的主灯是室内局部光，加一个简单距离衰减；
+// P、lp 用的是同一空间（视点空间或世界空间）即可，距离不受刚体变换影响。
+static float lightAttenuation(const Vec3& P, const Vec3& lp) {
+    if (!g_cabinMode) return 1.0f;
+    Vec3 d = vecSub(lp, P);
+    float dist2 = d.x * d.x + d.y * d.y + d.z * d.z;
+    return 1.0f / (1.0f + 0.12f * dist2);
+}
 
 //---------------------------------------------------------------------------
 // 场景
@@ -121,6 +130,8 @@ struct SceneObject {
     bool mirror = false;
     bool visible = true;
     bool receiveShadow = false;
+    bool castShadow = true;
+    Vec3 emissive = {0.0f, 0.0f, 0.0f};  // 自发光系数：c += emissive * kd
 };
 static std::vector<SceneObject> g_scene;
 static Model3D g_roomMesh;
@@ -745,18 +756,24 @@ static void initCabinScene() {
     room.mesh = g_roomMesh;
     room.model = matIdentity();
     room.id = "room";
+    room.receiveShadow = true;
+    room.castShadow = false;   // 房间只接收阴影，避免墙/顶大面积自遮挡
     g_scene.push_back(room);
 
     SceneObject grid;
     grid.mesh = g_gridMesh;
     grid.model = matIdentity();
     grid.id = "grid";
+    grid.receiveShadow = true;
+    grid.castShadow = false;
     g_scene.push_back(grid);
 
     SceneObject table;
     table.mesh = g_tableMesh;
     table.model = matIdentity();
     table.id = "table";
+    table.receiveShadow = true;
+    table.castShadow = true;
     g_scene.push_back(table);
 
     bool hasParchmentTex = loadTextureAt("parchment.ppm", g_texParchment);
@@ -765,11 +782,15 @@ static void initCabinScene() {
     parchment.model = matIdentity();
     parchment.id = "parchment";
     parchment.texture = hasParchmentTex ? &g_texParchment : nullptr;
+    parchment.receiveShadow = true;
+    parchment.castShadow = false;
     g_scene.push_back(parchment);
 
     SceneObject cabinet;
     cabinet.mesh = g_cabinetMesh;
     cabinet.id = "cabinet";
+    cabinet.receiveShadow = true;
+    cabinet.castShadow = true;
     g_scene.push_back(cabinet);
 
     if (mirrorObjReady) {
@@ -779,6 +800,8 @@ static void initCabinScene() {
         mirror.id = "mirror";
         mirror.mirror = true;
         mirror.model = matTranslate(MIRROR_POSITION.x, MIRROR_POSITION.y, MIRROR_POSITION.z);
+        mirror.receiveShadow = true;
+        mirror.castShadow = false;
         g_scene.push_back(mirror);
 
         SceneObject mirrorFrame;
@@ -786,12 +809,16 @@ static void initCabinScene() {
         mirrorFrame.id = "mirror_frame";
         mirrorFrame.texture = hasRustTex ? &g_texRust : nullptr;
         mirrorFrame.model = mirror.model;
+        mirrorFrame.receiveShadow = true;
+        mirrorFrame.castShadow = true;
         g_scene.push_back(mirrorFrame);
     } else {
         SceneObject mirror;
         mirror.mesh = g_mirrorMesh;
         mirror.id = "mirror";
         mirror.mirror = true;
+        mirror.receiveShadow = true;
+        mirror.castShadow = false;
         g_scene.push_back(mirror);
     }
 
@@ -801,21 +828,32 @@ static void initCabinScene() {
         ? matTranslate(SAFE_POSITION.x, SAFE_POSITION.y, SAFE_POSITION.z)
         : matIdentity();
     safe.id = "safe";
+    safe.receiveShadow = true;
+    safe.castShadow = true;
     g_scene.push_back(safe);
 
     SceneObject lamp;
     lamp.mesh = g_lampMesh;
     lamp.id = "lamp";
+    lamp.receiveShadow = false;
+    lamp.castShadow = false;   // 灯自身不投影
+    // 灯具自发光：不新增模型，仅让现有灯罩/吊杆不再因光源在内部而全黑。
+    // 乘面颜色后灯罩呈暖铜色、吊杆呈暗褐色。
+    lamp.emissive = {0.55f, 0.32f, 0.12f};
     g_scene.push_back(lamp);
 
     SceneObject plaque;
     plaque.mesh = g_plaqueMesh;
     plaque.id = "plaque";
+    plaque.receiveShadow = true;
+    plaque.castShadow = true;
     g_scene.push_back(plaque);
 
     SceneObject door;
     door.mesh = g_doorMesh;
     door.id = "door";
+    door.receiveShadow = true;
+    door.castShadow = true;
     g_scene.push_back(door);
 
     if (buildExhibitPiece(g_pieceMesh)) {
@@ -823,6 +861,8 @@ static void initCabinScene() {
         piece.mesh = g_pieceMesh;
         piece.id = "exhibit_piece";
         piece.model = matTranslate(PIECE_POSITION.x, PIECE_POSITION.y, PIECE_POSITION.z);
+        piece.receiveShadow = true;
+        piece.castShadow = true;
         g_scene.push_back(piece);
     }
 
@@ -832,12 +872,17 @@ static void initCabinScene() {
     g_nearZ = 0.1f;
     resetPlayerCamera();
 
-    // 草稿阶段：只开羊皮纸占位纹理；光照、阴影、反射仍关闭。
-    g_lightingOn = false;
-    g_shadowOn = false;
-    g_reflectionOn = false;
-    g_textureOn = true;
-    g_shadowDebug = false;
+    // 第一版阴森灯光基础：单盏暖色主灯 + 很低冷色环境光 + 硬阴影。
+    // 不覆盖命令行 --noshadow / --notex / --lightmode，方便 headless 对照。
+    g_reflectionOn = false;          // 地面旧反射关闭；E 的镜面实验走独立 CPU 光追
+    g_lightIl[0] = 1.0f;
+    g_lightIl[1] = 0.80f;
+    g_lightIl[2] = 0.55f;
+    g_light2Il[0] = g_light2Il[1] = g_light2Il[2] = 0.0f;  // 第二盏灯关闭
+    g_ambientIl[0] = 0.08f;
+    g_ambientIl[1] = 0.11f;
+    g_ambientIl[2] = 0.10f;
+    g_lightProjD = -0.8f;            // 主灯 FOV 放广，覆盖桌面/羊皮纸
 
     // 草稿坐标打印，方便 C/D/E 写实验日志时对照。
     std::printf("[draft] Q=(%.2f,%.2f,%.2f) E=(%.2f,%.2f,%.2f) "
@@ -1222,7 +1267,7 @@ static bool shadowMapTest(const Vec3& Pview, const std::vector<float>& shadowMap
     my_homogeneous_point pl = applyMatrix4(camToLight, pv);
     if (pl.z >= -0.05f) return false;          // 在光源后面
 
-    my_homogeneous_point pr = projectPoint(pl, true, LIGHT_PROJ_D, 1.0f, 1.0f);
+    my_homogeneous_point pr = projectPoint(pl, true, g_lightProjD, 1.0f, 1.0f);
     if (pr.x < -1.0f || pr.x > 1.0f || pr.y < -1.0f || pr.y > 1.0f) return false;
 
     int sx = (int)((pr.x * 0.5f + 0.5f) * (SHADOW_SIZE - 1));
@@ -1238,16 +1283,15 @@ static bool shadowMapTest(const Vec3& Pview, const std::vector<float>& shadowMap
 // 光源 pass：只写深度，不写颜色。
 // 每个三角形投影到光源屏幕，用重心坐标逐像素插值 D；
 // 不剔除背面，因为作业要求“两侧均可挡光”。
-static void buildShadowMap(const Model3D& mesh, const Matrix4& M,
-                           const Matrix4& lightView, std::vector<float>& shadowMap) {
-    shadowMap.assign((size_t)SHADOW_SIZE * SHADOW_SIZE, 1e30f);
+static void rasterizeShadowMesh(const Model3D& mesh, const Matrix4& M,
+                                 const Matrix4& lightView, std::vector<float>& shadowMap) {
     if (mesh.vertices.empty() || mesh.faces.empty()) return;
 
     std::vector<my_homogeneous_point> world = applyModelTransform(mesh.vertices, M);
     std::vector<my_homogeneous_point> lview = applyViewTransform(world, lightView);
     std::vector<my_homogeneous_point> proj(lview.size());
     for (size_t i = 0; i < lview.size(); ++i) {
-        proj[i] = projectPoint(lview[i], true, LIGHT_PROJ_D, 1.0f, 1.0f);
+        proj[i] = projectPoint(lview[i], true, g_lightProjD, 1.0f, 1.0f);
     }
 
     for (const Face& f : mesh.faces) {
@@ -1299,6 +1343,23 @@ static void buildShadowMap(const Model3D& mesh, const Matrix4& M,
                 }
             }
         }
+    }
+}
+
+static void buildShadowMap(const Model3D& mesh, const Matrix4& M,
+                           const Matrix4& lightView, std::vector<float>& shadowMap) {
+    shadowMap.assign((size_t)SHADOW_SIZE * SHADOW_SIZE, 1e30f);
+    rasterizeShadowMesh(mesh, M, lightView, shadowMap);
+}
+
+// cabin 模式：一张主灯 shadow map 累积整个 g_scene 中 castShadow 的物体。
+static void buildSceneShadowMap(const std::vector<SceneObject>& scene,
+                                const Matrix4& lightView,
+                                std::vector<float>& shadowMap) {
+    shadowMap.assign((size_t)SHADOW_SIZE * SHADOW_SIZE, 1e30f);
+    for (const auto& obj : scene) {
+        if (!obj.visible || !obj.castShadow) continue;
+        rasterizeShadowMesh(obj.mesh, obj.model, lightView, shadowMap);
     }
 }
 
@@ -1511,17 +1572,19 @@ static RayHit raycastWorld(const Vec3& o, const Vec3& d,
 static void shadeHitWorld(const Vec3& P, const Vec3& N, const float kd[3],
                           const Vec3& eye, float c[3]) {
     float ca[3];
-    shadeAmbient(LIGHT_IA, MAT_KA, ca);
+    shadeAmbient(g_ambientIl, MAT_KA, ca);
     for (int q = 0; q < 3; ++q) c[q] = ca[q];
 
     Vec3 Vv = vecNormalize(vecSub(eye, P));
     Vec3 lps[2] = {g_lightWorld, g_light2World};
     const float* ils[2] = {g_lightIl, g_light2Il};
     for (int i = 0; i < 2; ++i) {
+        float att = lightAttenuation(P, lps[i]);
+        float ila[3] = {ils[i][0] * att, ils[i][1] * att, ils[i][2] * att};
         Vec3 L = vecNormalize(vecSub(lps[i], P));
         float cd[3], cs[3];
-        shadeDiffuse(N, L, ils[i], kd, cd);
-        shadeSpecular(N, L, Vv, ils[i], MAT_KS, MAT_SHININESS, cs);
+        shadeDiffuse(N, L, ila, kd, cd);
+        shadeSpecular(N, L, Vv, ila, MAT_KS, MAT_SHININESS, cs);
         for (int q = 0; q < 3; ++q) c[q] += cd[q] + cs[q];
     }
 }
@@ -1630,8 +1693,10 @@ static void runRaytraceExperiment3() {
 //---------------------------------------------------------------------------
 static void renderMeshObject(const Model3D& mesh, const Matrix4& M, const Matrix4& V,
                              const std::vector<Plane>& frustum, bool receiveShadow,
-                             const Texture* tex, bool mirror) {
+                             const Texture* tex, bool mirror,
+                             const Vec3* emissive = nullptr) {
     if (mesh.vertices.empty() || mesh.faces.empty()) return;
+    Vec3 em = emissive ? *emissive : Vec3{0.0f, 0.0f, 0.0f};
 
     std::vector<my_homogeneous_point> world = applyModelTransform(mesh.vertices, M);
     std::vector<my_homogeneous_point> view = applyViewTransform(world, V);
@@ -1805,9 +1870,15 @@ static void renderMeshObject(const Model3D& mesh, const Matrix4& M, const Matrix
                 kd[1] = face.color[1] * t[1];
                 kd[2] = face.color[2] * t[2];
             }
+            auto addEmission = [&]() {
+                c[0] += em.x * kd[0];
+                c[1] += em.y * kd[1];
+                c[2] += em.z * kd[2];
+            };
 
             if (!g_lightingOn) {
                 c[0] = kd[0]; c[1] = kd[1]; c[2] = kd[2];
+                addEmission();
                 return;
             }
             if (g_lightMode == 4) {
@@ -1816,9 +1887,10 @@ static void renderMeshObject(const Model3D& mesh, const Matrix4& M, const Matrix
             }
 
             float ca[3];
-            shadeAmbient(LIGHT_IA, MAT_KA, ca);
+            shadeAmbient(g_ambientIl, MAT_KA, ca);
             if (g_lightMode == 1) {
                 c[0] = ca[0]; c[1] = ca[1]; c[2] = ca[2];
+                addEmission();
                 return;
             }
             c[0] = (g_lightMode == 0) ? ca[0] : 0.0f;
@@ -1828,10 +1900,12 @@ static void renderMeshObject(const Model3D& mesh, const Matrix4& M, const Matrix
             // 两盏点光源求和；light0 查 shadow map，light1 暂时只算直接光
             auto addLight = [&](const Vec3& lp, const float il[3], bool shadowed) {
                 if (shadowed) return;
+                float att = lightAttenuation(P, lp);
+                float ila[3] = {il[0] * att, il[1] * att, il[2] * att};
                 Vec3 L = vecNormalize(vecSub(lp, P));
                 float cd[3], cs[3];
-                shadeDiffuse(N, L, il, kd, cd);
-                shadeSpecular(N, L, Vv, il, MAT_KS, MAT_SHININESS, cs);
+                shadeDiffuse(N, L, ila, kd, cd);
+                shadeSpecular(N, L, Vv, ila, MAT_KS, MAT_SHININESS, cs);
                 for (int q = 0; q < 3; ++q) {
                     if (g_lightMode == 0) c[q] += cd[q] + cs[q];
                     else if (g_lightMode == 2) c[q] += cd[q];
@@ -1850,6 +1924,7 @@ static void renderMeshObject(const Model3D& mesh, const Matrix4& M, const Matrix
                     }
                 }
             }
+            addEmission();
         };
 
         if (g_shadeMode == 0) {
@@ -1962,24 +2037,38 @@ static void renderScene() {
         ? (g_gridView ? buildGridView() : buildPlayerView())
         : buildOrbitView(camYaw, camPitch, camRadius, camTarget);
 
-    // 光源在世界空间公转；再乘 V 得到观察空间光位置，供着色使用。
-    g_lightWorld = lightWorldPos();
+    // 光源在世界空间；legacy 场景仍用公转灯，cabin 场景用固定在吊灯处的主灯。
+    if (g_cabinMode) {
+        g_lightWorld = LAMP_POSITION;
+        g_light2World = {0.0f, 0.0f, 0.0f};
+    } else {
+        g_lightWorld = lightWorldPos();
+        g_light2World = light2WorldPos();
+    }
     my_homogeneous_point lw(g_lightWorld.x, g_lightWorld.y, g_lightWorld.z, 1);
     my_homogeneous_point lv = applyMatrix4(V, lw);
     g_lightPosView = {lv.x, lv.y, lv.z};
 
-    g_light2World = light2WorldPos();
     my_homogeneous_point lw2(g_light2World.x, g_light2World.y, g_light2World.z, 1);
     my_homogeneous_point lv2 = applyMatrix4(V, lw2);
     g_light2PosView = {lv2.x, lv2.y, lv2.z};
 
     // 光源 view 和“相机 view → 光源 view”的变换，片元阴影比较用。
     my_homogeneous_point origin(0, 0, 0, 1);
-    g_lightView = buildOrbitView(g_lightYaw, g_lightPitch, g_lightRadius, origin);
-    g_cameraToLight = matMultiply(g_lightView, matInverseRigid(V));
-
-    g_light2View = buildOrbitView(g_light2Yaw, g_light2Pitch, g_light2Radius, origin);
-    g_light2CameraToLight = matMultiply(g_light2View, matInverseRigid(V));
+    if (g_cabinMode) {
+        // 主灯从吊灯位置照向羊皮纸/桌子中部，覆盖桌面附近区域。
+        Vec3 lightTarget = {5.0f, 0.8f, 4.0f};
+        Vec3 lightUp = {0.0f, 1.0f, 0.0f};
+        g_lightView = buildLookAt(g_lightWorld, lightTarget, lightUp);
+        g_cameraToLight = matMultiply(g_lightView, matInverseRigid(V));
+        g_light2View = matIdentity();
+        g_light2CameraToLight = matIdentity();
+    } else {
+        g_lightView = buildOrbitView(g_lightYaw, g_lightPitch, g_lightRadius, origin);
+        g_cameraToLight = matMultiply(g_lightView, matInverseRigid(V));
+        g_light2View = buildOrbitView(g_light2Yaw, g_light2Pitch, g_light2Radius, origin);
+        g_light2CameraToLight = matMultiply(g_light2View, matInverseRigid(V));
+    }
 
     std::vector<Plane> frustum =
         usePerspective
@@ -1987,10 +2076,15 @@ static void renderScene() {
             : buildParallelFrustum(g_nearZ, FAR_Z, ORTHO_HALF, ORTHO_HALF);
 
     if (g_cabinMode) {
+        if (g_shadowOn) {
+            buildSceneShadowMap(g_scene, g_lightView, g_shadowMap);
+            g_shadowMap2.clear();  // cabin 只保留主灯一张阴影图
+        }
         for (const auto& obj : g_scene) {
             if (!obj.visible) continue;
             renderMeshObject(obj.mesh, obj.model, V, frustum,
-                             obj.receiveShadow, obj.texture, obj.mirror);
+                             obj.receiveShadow, obj.texture, obj.mirror,
+                             &obj.emissive);
         }
     } else if (g_objReady) {
         // 两个 pass：光源 pass 只写深度；相机 pass 着色时查这张深度图。
