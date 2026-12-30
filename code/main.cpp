@@ -182,21 +182,25 @@ static const CabinCamera g_anchors[4] = {
     {{13.0f, FREE_EYE_HEIGHT, 5.0f}, -HALF_PI, 0.0f},
     {{11.0f, FREE_EYE_HEIGHT, 6.8f}, 1.67f, -0.54f},
     {{5.0f, FREE_EYE_HEIGHT, 7.0f}, 0.0f, -0.30f},
-    {{9.0f, FREE_EYE_HEIGHT, 3.0f}, 0.48f, -0.14f}
+    // P3：柜子右半边正前方；视线对准镜心 (11.0, 1.8, 1.70)。
+    // 用 x=10.5 而不是格子正中心 x=11，使反射线继续命中东南角保险箱。
+    {{10.5f, FREE_EYE_HEIGHT, 3.0f}, 0.3672f, -0.1426f}
 };
 
 // 草稿占位点（世界坐标）：后续换正式模型/位置时统一改这里。
 static const Vec3 Q_POSITION = {5.67f, 1.145f, 3.81f};      // 羊皮纸上的固定承影点
 static const Vec3 E_POSITION = {5.0f, 1.145f, 5.0f};        // 羊皮纸靠南的边
-static const Vec3 M_POSITION = {9.67f, 1.8f, 1.70f};        // 旧镜反射点（柜顶镜面）
+static const Vec3 M_POSITION = {11.0f, 1.8f, 1.70f};        // 旧镜反射点（柜子右半边柜顶镜面）
 static const Vec3 O2_POSITION = {5.34f, 2.0f, 3.42f};       // 木牌：灯与 Q 之间
-static const Vec3 O3_POSITION = {10.96f, 1.415f, 4.2f};     // 木牌：旧镜反射线上
+static const Vec3 O3_POSITION = {11.96f, 1.415f, 4.2f};     // 木牌：旧镜反射线上（镜位右移后重算）
 static const Vec3 LAMP_POSITION = {5.0f, 2.9f, 3.0f};       // 主灯位置
 // 人物棋子展品（OBJ）：立在羊皮纸西北角，避开 Q、E、灯到 Q 的光路和 P3 的镜面视线。
 static const Vec3 PIECE_POSITION = {4.10f, 1.143f, 3.25f};
 static const float PIECE_HEIGHT = 0.60f;
 // 旧镜：玻璃和镜框/底座/支架拆成两个 OBJ；缩放后让镜面中心仍在 M=(9.67,1.80,1.70)。
-static const Vec3 MIRROR_POSITION = {9.67f, 1.125f, 1.70f};
+// 柜子占 x∈[8,12]，右半边为 x∈[10,12]；镜心放在右半边中间 x=11.0。
+// 锁定模式站在正前方格子中心 (11, 1.8, 3) 朝北看时，镜心正好在视野正中心。
+static const Vec3 MIRROR_POSITION = {11.0f, 1.125f, 1.70f};
 // 保险箱展品（OBJ）：放在右下角，高 1.5，底面贴地。
 static const Vec3 SAFE_POSITION = {13.0f, 0.0f, 7.0f};
 static const float SAFE_HEIGHT = 1.5f;

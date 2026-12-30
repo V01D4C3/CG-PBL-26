@@ -77,7 +77,7 @@ build\Release\main.exe
 - `assets/`：旧船 `lilboatnowater.obj` 和旧纹理（当前未启用）；`parchment.ppm` 是当前 2K 羊皮纸纹理（源图在 `assets/parchment/Paper005_Color.png`，ambientCG Paper005，CC0）；`assets/statue/` 是人物棋子展品（`statue.obj`、`statue.mtl`、Blender 源文件 `statue.blend`），许可见根目录 `CREDITS.md`。
 - `assets/safe/`：`safetybox.obj`（用户在 Blender 编辑后导出的保险箱，136 顶点/117 面，高 1.238 -> 1.5）、`safetybox.mtl`；`source/Safe.fbx` 是原始模型；许可 CC0，见 `CREDITS.md`。
 - `assets/mirror/`：`mirror_glass.obj`（镜面，只含原 mirror 对象内部 4 面的小连通块）、`mirror_frame.obj`（原 mirror 对象外框 154 面 + 立杆 34 面 + 底座 34 面，共 222 面）、`rusty_metal_03_diff.ppm`（1K 锈金属颜色图，源图 `.jpg`）；`source/` 保留原始 `mirror.obj/mtl/blend/fbx`。原模型 CC0 by Isa Lousberg；锈纹理 Poly Haven CC0，见 `CREDITS.md`。
-- `buildMirrorModels()`：加载镜面/镜框两个 OBJ，按“镜面中心 y 落在 1.80、底面贴柜顶”计算缩放（总高约 1.151），并以镜面 x/z 中心为原点（使镜面 z=1.70），保持 M=(9.67,1.80,1.70) 不变；镜面 id=`mirror`、`mirror=true`、冷色单色材质；镜框 id=`mirror_frame`、贴 `rusty_metal_03_diff.ppm`；模型缺失时回退旧的 `buildMirror` 占位。**不要把镜框前面/侧面的 154 面误放进 glass，否则会像镜面一样变成冷色。**
+- `buildMirrorModels()`：加载镜面/镜框两个 OBJ，按“镜面中心 y 落在 1.80、底面贴柜顶”计算缩放（总高约 1.151），并以镜面 x/z 中心为原点（使镜面 z=1.70），保持 M=(11.0,1.80,1.70) 不变；镜面 id=`mirror`、`mirror=true`、冷色单色材质；镜框 id=`mirror_frame`、贴 `rusty_metal_03_diff.ppm`；模型缺失时回退旧的 `buildMirror` 占位。**不要把镜框前面/侧面的 154 面误放进 glass，否则会像镜面一样变成冷色。**
 - 展品：`buildExhibitPiece()` 加载 `assets/statue/statue.obj`，归一化到底部中心、高 0.60，id=`exhibit_piece`，位置 `PIECE_POSITION=(4.10,1.143,3.25)`；加载失败只打印日志、不影响其他场景。
 - `screenshots/`：所有预览/截图/headless 输出，不要放代码根目录。
 
@@ -99,7 +99,7 @@ build\Release\main.exe
 |---|---|
 | `room` / `grid` / `table` / `parchment` | 基础场景 |
 | `cabinet` | 白模柜子 x[8,12] z[0,2] 高1.125（与桌子同高） |
-| `mirror` | 旧镜**镜面** OBJ（`assets/mirror/mirror_glass.obj`），冷色单色材质、不贴锈纹理；竖面，法线 +Z，中心 M=(9.67,1.80,1.70) |
+| `mirror` | 旧镜**镜面** OBJ（`assets/mirror/mirror_glass.obj`），冷色单色材质、不贴锈纹理；竖面，法线 +Z，中心 M=(11.0,1.80,1.70) |
 | `mirror_frame` | 旧镜**镜框+底座+支架** OBJ（`assets/mirror/mirror_frame.obj`），贴 `assets/mirror/rusty_metal_03_diff.ppm` |
 | `safe` | 保险箱展品 OBJ（`assets/safe/safetybox.obj`，源 `source/Safe.fbx`）；高 1.5，居中放在 `(13.0,0,7.0)`，底面贴地；`buildSafeObj()` 加载失败时回退白模 |
 | `lamp` | 主灯占位几何；点光源位置用 `LAMP_POSITION` |
@@ -109,10 +109,10 @@ build\Release\main.exe
 
 ### 草稿坐标
 
-- `Q=(5.67,1.145,3.81)`，`E=(5.00,1.145,5.00)`，`M=(9.67,1.80,1.70)`
-- `O2=(5.34,2.00,3.42)`，`O3=(10.96,1.415,4.20)`，`L=(5.00,2.90,3.00)`
+- `Q=(5.67,1.145,3.81)`，`E=(5.00,1.145,5.00)`，`M=(11.0,1.80,1.70)`
+- `O2=(5.34,2.00,3.42)`，`O3=(11.96,1.415,4.20)`，`L=(5.00,2.90,3.00)`
 - `exhibit_piece=(4.10,1.143,3.25)`，高 0.60（底座底面在 y=1.143，即羊皮纸表面）
-- 机位 P0=(13,2,5)、P1=(11,2,6.8)、P2=(5,2,7)、P3=(9,2,3)，对应 `g_anchors[0..3]`
+- 机位 P0=(13,2,5)、P1=(11,2,6.8)、P2=(5,2,7)、P3=(10.5,2,3)，对应 `g_anchors[0..3]`
 
 这些是占位近似值，替换正式模型/位置时请保持这些 id 和坐标约定（或同步更新 C/D/E 的日志）。
 
