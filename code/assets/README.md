@@ -28,6 +28,17 @@
 - 只导出了 Color 图；Normal / Roughness / Displacement 未接入，原始 ZIP 未提交。
 - 来源：https://ambientcg.com/view?id=Fabric079
 
+## 金属（ambientCG，CC0）
+
+| 文件 | ambientCG ID | 原图 → 当前尺寸 | 用在 |
+|---|---|---|---|
+| `metal/corrugatedsteel007b_color.ppm` | CorrugatedSteel007B | 2K Color → 1024×1024 PPM | 保险箱 `safe` 主体；把手/旋钮按连通块面颜色涂黑 |
+
+- 只导出 Color 图；Normal / Displacement 未接入，所以“集装箱一条一条”的压棱几何不会出现。Color 本身仍有竖向掉漆/锈迹。
+- `safetybox.obj` 自带 UV 是旧图集里的 8%×5% 小块（铺上去会放大约 6 倍发糊），`buildSafeObj()` 改成 `assignBoxUVs(safe, 1.7f, false, 1.0f)` 盒式投影，用满 1K 图。
+- `safe.textureGain` 只提亮光栅着色，E 光追的 Kd 仍是原值。
+- 来源：https://ambientcg.com/view?id=CorrugatedSteel007B
+
 ## 其他已用纹理
 
 | 文件 | 来源 | 用在 |

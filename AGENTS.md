@@ -56,7 +56,7 @@ build\Release\main.exe
 ## 4. 代码地图（`code/`）
 
 - `main.cpp`
-  - 场景数据：`SceneObject { Model3D mesh; Matrix4 model; const Texture* texture; std::string id; bool mirror; visible; receiveShadow; bool castShadow; Vec3 emissive; bool reflector; float reflectivity; bool useFresnel; int shadeMode; }`、`std::vector<SceneObject> g_scene`。
+  - 场景数据：`SceneObject { Model3D mesh; Matrix4 model; const Texture* texture; std::string id; bool mirror; visible; receiveShadow; bool castShadow; Vec3 emissive; bool reflector; float reflectivity; bool useFresnel; int shadeMode; Vec3 textureGain; }`、`std::vector<SceneObject> g_scene`。
   - 场景几何：`addQuadFace`（自动按目标法向修正绕序）、`addSubdividedQuadFace`（bilinear 细分成 su×sv 小四边形；room 四面墙用 su=8,sv=4，128 quad）、`addBoxFaces`、`assignBoxUVs`（按面主法向做平面 UV，`scale` 是 u 方向世界跨度，`texAspect=纹理宽/高` 修正 v 跨度；`swapXFaceUV` 给门板竖铺）、`buildRoomBox`（墙+旧地板）、`buildCeiling`（独立天花板，PaintedPlaster015）、`buildFloor`（独立地板 quad，y=0.01）、`buildGridGeometry`、`buildTable`、`buildParchment`、`buildCabinet`、`buildMirror`（占位回退）、`buildMirrorModels`（真实 OBJ）、`buildSafe`（占位回退）、`buildSafeObj`（真实 OBJ）、`buildLamp`、`buildPlaque`、`buildDoor`、`initCabinScene`。
   - 对象查找/木牌：`findSceneObject(id)`、`setPlaquePose(0=O2,1=O3)`（会 `markShadowMapDirty()`）、`g_plaquePose`。
   - 相机：`CabinCamera { Vec3 eye; float yaw; float pitch; }`，`g_player`，`buildPlayerView`，`resetPlayerCamera`。
@@ -69,6 +69,7 @@ build\Release\main.exe
   - 常量：`CELL_SIZE=2.0`、`ROOM_W=7*CELL_SIZE`、`ROOM_D=4*CELL_SIZE`、`ROOM_H=4.2`、`GRID_EYE_HEIGHT=1.8`、`FREE_EYE_HEIGHT=2.0`、`PLAYER_RADIUS=0.33`。
   - 草稿机位 `g_anchors[4]`；草稿坐标 `Q_POSITION`、`E_POSITION`、`M_POSITION`、`O2_POSITION`、`O3_POSITION`、`LAMP_POSITION`、`PIECE_POSITION`、`MIRROR_POSITION`、`SAFE_POSITION`（均在世界坐标）。
   - 安全箱朝向：`SAFE_YAW=-HALF_PI`，`safe.model = T(SAFE_POSITION) * R_y(SAFE_YAW)`（俯视顺时针 90°，正面 +Z→-X 朝西）。
+  - 保险箱 `safe`：主体贴 `metal/corrugatedsteel007b_color.ppm`（CorrugatedSteel007B 1K Color，2K→1024），`textureGain=(0.93/0.30,0.94/0.34,0.93/0.33)` 只作用于光栅着色；`buildSafeObj()` 按位置连通块（按 vn 拆分后位置合并）识别悬空的两个正面组件（把手 72 面、旋钮 10 面）并把 face.color 置黑；原 OBJ 图集 UV 只占 8%×5%，用 `assignBoxUVs(safe, 1.7f, false, 1.0f)` 重新盒式投影；`safe` 的 face.color 主体仍是 (0.30,0.34,0.33)，所以 E 的 `--raytrace` Kd/RGB 不变。Normal/Displacement 未接入，无压棱几何。
   - 注意：`buildReflectionTris` 仍保留旧 Lesson12 单 mesh 入口给 legacy 船场景；cabin 下灯光/阴影已开启、光栅化反射默认开启（`g_reflectionOn=true`，J 可关）；羊皮纸 2K 纹理已开启。shadow map 已做缓存：`g_shadowMapDirty` 仅在初始化、灯光/投影物体变化（例如 `setPlaquePose` 切 O2/O3）时置脏重建；相机移动复用。已加 `lamp.emissive=(0.55,0.32,0.12)` 避免灯具发黑。
   - 木纹 v1 + 墙灰泥：`g_texFloorWood`/`g_texTableWood`/`g_texPlanks`/`g_texWall` 在 `initCabinScene` 用 `loadTextureAt("wood/..._color.ppm", ...)` / `"plaster/..._color.ppm"` 只加载一次；`room`/`floor`/`table`/`cabinet`/`plaque`/`door` 的 `.texture` 设置同处；`buildRoomBox` 末尾 `assignBoxUVs(room, ROOM_W)`（wallC/ceilC 为 tint），`buildTable`/`buildCabinet`/`buildDoor`/`buildPlaque` 末尾调用 `assignBoxUVs`；各 builder 里的颜色现在是纹理 tint（接近 1，不再乘旧深色）。
 - `My_Grid.h`：`GridSegment`、`buildGridSegments`，硬编码 7 列 × 4 行（8 竖 + 5 横 = 13 条线）。
@@ -95,7 +96,7 @@ build\Release\main.exe
 - 混合着色（`shadeMode=3`，`fillTriangleHybrid`）：`room` 墙/`ceiling`/`floor`/`table` 用 3；其余对象 Phong(2)。顶点先算不含纹理/反射的 Gouraud 光照（vLit/vAmb），片元插值 P/N/UV + 颜色，逐像素采样纹理、做 shadowMapTest 和 applyReflectionBlend。room 墙用 8×4 细分（`addSubdividedQuadFace`），修复 z≈3.6 裁剪边界亮度跳变，faces 980→1104。P2 headless：全 Phong 53.1ms → 混合40.9ms（未细分）→ 细分后约 43.7–46.1ms（反射开，关反射~27.5ms）；与全 Phong 平均差 10→5.6/255；纯 Gouraud 20.1ms（纹理丢失）。全局 `--shading flat/gouraud` 覆盖所有对象。
 - 全局光照一次反射：`floor` 与 `table` 顶面（`reflector=true`，世界法向 fny>0.7）以及 `mirror` 镜面玻璃（`mirror=true`）是反射面；地板固定 `FLOOR_REFLECT_K=0.03`（不用 Fresnel）；桌面 Fresnel F0=0.12、Fmax=0.20；镜子 Fresnel F0=0.80→1.0；`J` 开/关；`--noreflect` 关闭。缓存块 2×2；BVH 叶 4 个三角形。
 - 地板格子线默认隐藏（`g_showGrid=false`，grid 对象 `visible=false`）；按 `G` 切换显示；`--gridview` 时 `grid.visible=true`（俯视检查仍看得到格子）；格子线只影响显示，不影响 `stepGrid`/`canStand`。
-- 程序几何 floor/table/cabinet/plaque/door 已补 UV + 颜色纹理（WoodFloor041 / Wood029 / Planks039）；room 墙贴 PaintedPlaster010（1K，`assignBoxUVs(room, ROOM_W)`），独立 `ceiling` 贴 PaintedPlaster015（1K，`assignBoxUVs(ceiling, ROOM_W)`；gridview 时不加入 g_scene）；羊皮纸、镜框纹理已有；grid/lamp/safe/exhibit_piece 仍纯色。cabin 默认 `g_lightingOn=true`、`g_shadowOn=true`、`g_textureOn=true`、`g_reflectionOn=true`；`g_nearZ=0.1`。
+- 程序几何 floor/table/cabinet/plaque/door 已补 UV + 颜色纹理（WoodFloor041 / Wood029 / Planks039）；room 墙贴 PaintedPlaster010（1K，`assignBoxUVs(room, ROOM_W)`），独立 `ceiling` 贴 PaintedPlaster015（1K，`assignBoxUVs(ceiling, ROOM_W)`；gridview 时不加入 g_scene）；羊皮纸、镜框、safe 的 CorrugatedSteel007B 金属漆面纹理已有；grid/lamp/exhibit_piece 仍纯色。cabin 默认 `g_lightingOn=true`、`g_shadowOn=true`、`g_textureOn=true`、`g_reflectionOn=true`；`g_nearZ=0.1`。
 - 主灯单盏暖色 `(1.0,0.80,0.55)`，cabin 环境光 `(0.08,0.11,0.10)`，距离衰减 `1/(1+0.12d²)`；第二盏灯强度 0；主灯固定 `LAMP_POSITION`；灯光/材质颜色后续可调。
 - `SceneObject` 投影/接收标记：投影 = 桌子/柜子/镜框/保险箱/人物棋子/木牌/门；只接收 = 房间/格子/羊皮纸/镜面；灯自身不投影。`lamp`/`lamp_bulb` 的现有模型自发光用 `lamp.emissive`，无新增模型。
 - 已接入 `parchment.ppm` 纸纹理和 UV；木纹分配：floor=WoodFloor041（2K），table/plaque=Wood029（1K），cabinet/door=Planks039（1K，2:1），room 墙=PaintedPlaster010（1K），ceiling=PaintedPlaster015（1K，`buildCeiling()`，不在 room mesh 里；`g_gridView` 时不生成/不加入）；WoodFloor051 备用未加载。
@@ -122,7 +123,7 @@ build\Release\main.exe
 - `Q=(5.67,1.145,3.81)`，`E=(5.00,1.145,5.00)`，`M=(11.0,1.80,1.70)`
 - `O2=(5.34,2.00,3.42)`，`O3=(11.96,1.415,4.20)`，`L=(5.00,2.90,3.00)`
 - `exhibit_piece=(4.10,1.143,3.25)`，高 0.60（底座底面在 y=1.143，即羊皮纸表面）
-- 机位 P0=(13,2,5)、P1=(11,2,6.8)、P2=(5,2,7)、P3=(10.5,2,3)，对应 `g_anchors[0..3]`
+- 机位 P0=(13,2,5)、P1=(10.0,2,7.0, yaw=1.545, pitch=-0.445，构图微调)、P2=(5,2,7)、P3=(10.5,2,3)，对应 `g_anchors[0..3]`
 
 这些是占位近似值，替换正式模型/位置时请保持这些 id 和坐标约定（或同步更新 C/D/E 的日志）。
 

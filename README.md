@@ -75,6 +75,7 @@ build\Release\main.exe
 - C 实验一（羊皮纸过近平面）和 D 实验二（阴影）的日志还没接入；2D 导航未做；E 的实验三光追已接入，但完整的“同机位 CPU 光追（直接光 + 一次间接光开/关）”仍未完成。
 - **木纹贴图 v1 + 墙面灰泥**：独立 `floor` 对象贴 WoodFloor041（2K）；桌子/木牌贴 Wood029（1K）；柜子/门贴 Planks039（1K, 2:1 竖向门板）；`room` 的墙面贴 PaintedPlaster010（1K），独立 `ceiling` 天花板贴 PaintedPlaster015（1K，tint 压暗）；程序几何用 `assignBoxUVs()` 补了 UV，`WoodFloor051` 备用未用。
 - 已修保险箱法向：`buildSafeObj()` 用 `loadObjFile(..., true)` 按 OBJ 自带 `vn` 拆顶点（136 → 378 顶点），硬表面恢复平面/倒角法向，不再把箱子平均成圆滑曲面；`My_Obj_Loader` 的默认路径（其他 OBJ）仍保持平均法向。
+- 保险箱材质：主体用 `metal/corrugatedsteel007b_color.ppm`（ambientCG CorrugatedSteel007B，1K Color）；OBJ 的把手/旋钮连通块（82 面/2 块）按面颜色涂黑；自带旧图集小 UV 改为 `assignBoxUVs(safe,1.7f)` 盒式投影（否则只采整图约 8%×5% 会发糊）；`SceneObject.textureGain` 仅用于光栅着色提亮，E 光追的 `safe` Kd 仍为 (0.300,0.340,0.330)。
 
 > 注意：开题 PPT 第 6 页写的第一周切片（“P2 静态主链路 + 3 件 OBJ + 阴影”）与实际进度不一致；实际第一周完成的是白模场景 + 交互。后续写报告/答辩口径要按实际状态更正。
 
@@ -87,7 +88,7 @@ build\Release\main.exe
 | `cabinet` | 白模柜子，与桌子同高 | x∈[8,12], z∈[0,2]，高 1.125 |
 | `mirror` | 旧镜镜面（OBJ：`assets/mirror/mirror_glass.obj`，仅 4 面平板，单色冷色材质，不贴锈纹理） | 中心 `M=(11.0, 1.80, 1.70)`，镜面法线 +Z，立在柜顶 |
 | `mirror_frame` | 旧镜镜框 + 底座 + 支架（OBJ：`assets/mirror/mirror_frame.obj`，222 面） | 贴生锈金属纹理 `assets/mirror/rusty_metal_03_diff.ppm`（源 4K 缩到 1K）；与镜面同一位置 |
-| `safe` | 保险箱展品（OBJ：`assets/safe/safetybox.obj`，源 FBX 在 `source/`） | 高 1.5，居中放在 `(13.0, 0, 7.0)`，底面贴地；已俯视顺时针转 90°（正面朝西/陈列室，`SAFE_YAW=-HALF_PI`）；当前用统一金属灰绿色 |
+| `safe` | 保险箱展品（OBJ：`assets/safe/safetybox.obj`，源 FBX 在 `source/`） | 高 1.5，居中放在 `(13.0, 0, 7.0)`，底面贴地；已俯视顺时针转 90°（正面朝西/陈列室，`SAFE_YAW=-HALF_PI`）；主体贴 CorrugatedSteel007B Color 贴图，把手/旋钮按连通块面颜色涂黑 |
 | `lamp` | 主灯占位（灯罩 + 吊杆） | 灯位 `L=(5.00, 2.90, 3.00)`，D 用它做点光源 |
 | `plaque` | 可移动木牌（局部坐标原点在中心，靠 `model` 平移） | 默认 O2，按 `5` 在 `O2/O3` 间切换 |
 | `door` | 门板白模（代码生成，无 OBJ） | 右墙 z∈[4.2,5.8]，高 3.0（原 2.2），厚 0.09；在 `buildDoor()` 里改 |
@@ -109,7 +110,7 @@ build\Release\main.exe
 占位机位（`main.cpp` 的 `g_anchors`，按键 `1`–`4`，切机位会回到自由模式）：
 
 - P0 = (13.0, 2.0, 5.0)，门内起点
-- P1 = (11.0, 2.0, 6.8)，保险箱前
+- P1 = (10.0, 2.0, 7.0)，yaw=1.545，pitch=-0.445，保险箱前（构图微调）
 - P2 = (5.0, 2.0, 7.0)，桌前
 - P3 = (10.5, 2.0, 3.0)，柜前看旧镜（锁定模式站在 (11,1.8,3) 朝北时镜心居中）
 

@@ -139,6 +139,7 @@ struct SceneObject {
     float reflectivity = 0.12f;          // 该对象反射混合系数（floor 低、table 中、mirror 高）
     bool useFresnel = false;             // 是否用 Schlick Fresnel 的视角变化
     int shadeMode = -1;                  // -1=跟全局；0 flat / 1 gouraud / 2 phong / 3 hybrid
+    Vec3 textureGain = {1.0f, 1.0f, 1.0f}; // 仅光栅着色用：提亮纹理对应 kd，不影响 E 的 face.color Kd
 };
 static std::vector<SceneObject> g_scene;
 static Model3D g_roomMesh;
@@ -200,7 +201,7 @@ static float g_mouseTurnAccum = 0.0f;
 // 以后 B 做路线时可按实际展品位置再调；当前先用近似坐标让实验能跑。
 static const CabinCamera g_anchors[4] = {
     {{13.0f, FREE_EYE_HEIGHT, 5.0f}, -HALF_PI, 0.0f},
-    {{11.0f, FREE_EYE_HEIGHT, 6.8f}, 1.67f, -0.54f},
+    {{10.0f, FREE_EYE_HEIGHT, 7.0f}, 1.545f, -0.445f},  // P1：按保险箱实际屏幕轮廓居中
     {{5.0f, FREE_EYE_HEIGHT, 7.0f}, 0.0f, -0.30f},
     // P3：柜子右半边正前方；视线对准镜心 (11.0, 1.8, 1.70)。
     // 用 x=10.5 而不是格子正中心 x=11，使反射线继续命中东南角保险箱。
@@ -279,6 +280,7 @@ static Texture g_texTableWood;   // 桌面/木牌（ambientCG Wood029 Color）
 static Texture g_texPlanks;      // 柜子/门（ambientCG Planks039 Color）
 static Texture g_texWall;        // 墙面（ambientCG PaintedPlaster010 Color）
 static Texture g_texCeiling;     // 天花板（ambientCG PaintedPlaster015 Color）
+static Texture g_texSafeSteel;   // 保险箱（ambientCG CorrugatedSteel007B Color）
 static bool g_objReady = false;
 static std::string g_objPath;
 
@@ -784,12 +786,81 @@ static bool buildSafeObj(Model3D& safe) {
         p.y = (p.y - mn[1]) * scale;
         p.z = (p.z - cz) * scale;
     }
-    // 暂用统一的金属灰绿色；贴图/主题以后统一调。
+    // OBJ 自带 UV 是旧图集里约 8%×5% 的小块，铺满 1024 新纹理会放大约 6 倍发糊；
+    // 保险箱是近盒子体，直接按世界坐标做盒式投影，用满整张 CorrugatedSteel Color。
+    assignBoxUVs(safe, 1.7f, false, 1.0f);
+    // 保险箱主体保留旧 Kd（E 光追仍记录 0.30/0.34/0.33），光栅时由
+    // SceneObject.textureGain 提亮到材质所需的亮度；把手/旋钮单独涂黑。
     for (auto& f : safe.faces) {
         f.color[0] = 0.30f;
         f.color[1] = 0.34f;
         f.color[2] = 0.33f;
     }
+    // 按位置合并连通块：loadObjFile(..., true) 按 vn 拆过顶点，不能只看顶点索引。
+    const int svCount = (int)safe.vertices.size();
+    std::vector<int> parent((size_t)svCount);
+    for (int i = 0; i < svCount; ++i) parent[(size_t)i] = i;
+    auto rootOf = [&](int x) {
+        int r = x;
+        while (parent[(size_t)r] != r) r = parent[(size_t)r];
+        while (parent[(size_t)x] != r) {
+            int nx = parent[(size_t)x];
+            parent[(size_t)x] = r;
+            x = nx;
+        }
+        return r;
+    };
+    auto join = [&](int a, int b) {
+        a = rootOf(a); b = rootOf(b);
+        if (a != b) parent[(size_t)b] = a;
+    };
+    for (int i = 0; i < svCount; ++i) {
+        for (int j = i + 1; j < svCount; ++j) {
+            const my_homogeneous_point& a = safe.vertices[(size_t)i];
+            const my_homogeneous_point& b = safe.vertices[(size_t)j];
+            if (std::fabs(a.x - b.x) < 1e-5f &&
+                std::fabs(a.y - b.y) < 1e-5f &&
+                std::fabs(a.z - b.z) < 1e-5f) join(i, j);
+        }
+    }
+    for (size_t fi = 0; fi < safe.faces.size(); ++fi) {
+        const Face& f = safe.faces[fi];
+        for (size_t j = 1; j < f.vIndices.size(); ++j) join(f.vIndices[0], f.vIndices[(size_t)j]);
+    }
+    struct SafeComp { int nf = 0; float miny = 1e9f; };
+    std::vector<int> rootToComp((size_t)svCount, -1);
+    std::vector<SafeComp> comps;
+    std::vector<int> faceComp(safe.faces.size(), -1);
+    for (size_t fi = 0; fi < safe.faces.size(); ++fi) {
+        int root = rootOf(safe.faces[fi].vIndices[0]);
+        if (rootToComp[(size_t)root] < 0) {
+            rootToComp[(size_t)root] = (int)comps.size();
+            comps.push_back(SafeComp());
+        }
+        int ci = rootToComp[(size_t)root];
+        faceComp[fi] = ci;
+        ++comps[(size_t)ci].nf;
+        for (size_t j = 0; j < safe.faces[fi].vIndices.size(); ++j) {
+            float y = safe.vertices[(size_t)safe.faces[fi].vIndices[j]].y;
+            if (y < comps[(size_t)ci].miny) comps[(size_t)ci].miny = y;
+        }
+    }
+    int blackFaces = 0, blackComps = 0;
+    for (size_t fi = 0; fi < safe.faces.size(); ++fi) {
+        SafeComp& c = comps[(size_t)faceComp[fi]];
+        // 正常离地的两个小连通块就是正面把手/旋钮；箱体和大脚被 miny 排除。
+        if (c.miny > 0.4f * SAFE_HEIGHT && c.nf < 100) {
+            // 除以 textureGain 后，光栅有效色仍约为 (0.035,0.040,0.045)。
+            safe.faces[fi].color[0] = 0.0113f;
+            safe.faces[fi].color[1] = 0.0145f;
+            safe.faces[fi].color[2] = 0.0160f;
+            ++blackFaces;
+        }
+    }
+    for (size_t ci = 0; ci < comps.size(); ++ci) {
+        if (comps[ci].miny > 0.4f * SAFE_HEIGHT && comps[ci].nf < 100) ++blackComps;
+    }
+    std::printf("[OBJ] 保险箱把手/旋钮黑色：%d 面 / %d 个连通块\n", blackFaces, blackComps);
     safe.outwardNormals = true;
     std::printf("[OBJ] %s: %d 顶点, %d 面, 高 %.3f -> %.3f",
                 used, (int)safe.vertices.size(), (int)safe.faces.size(),
@@ -920,6 +991,7 @@ static void initCabinScene() {
     bool hasPlanksTex = loadTextureAt("wood/planks039_color.ppm", g_texPlanks);
     bool hasWallTex = loadTextureAt("plaster/paintedplaster010_color.ppm", g_texWall);
     bool hasCeilingTex = loadTextureAt("plaster/paintedplaster015_color.ppm", g_texCeiling);
+    bool hasSafeTex = loadTextureAt("metal/corrugatedsteel007b_color.ppm", g_texSafeSteel);
 
     SceneObject room;
     room.mesh = g_roomMesh;
@@ -1045,6 +1117,8 @@ static void initCabinScene() {
     safe.receiveShadow = true;
     safe.castShadow = true;
     safe.shadeMode = 2;        // OBJ 硬表面：Phong
+    safe.texture = (safeObjReady && hasSafeTex) ? &g_texSafeSteel : nullptr;
+    safe.textureGain = {0.93f / 0.30f, 0.94f / 0.34f, 0.93f / 0.33f};
     g_scene.push_back(safe);
 
     SceneObject lamp;
@@ -2100,7 +2174,8 @@ static void renderMeshObject(const Model3D& mesh, const Matrix4& M, const Matrix
                              const Texture* tex, bool mirror,
                              const Vec3* emissive = nullptr, bool reflector = false,
                              float reflectivity = 0.0f, bool useFresnel = false,
-                             int shadeModeOverride = -1) {
+                             int shadeModeOverride = -1,
+                             Vec3 textureGain = Vec3{1.0f, 1.0f, 1.0f}) {
     if (mesh.vertices.empty() || mesh.faces.empty()) return;
     int shadeMode = (g_shadeMode == 2 && shadeModeOverride >= 0)
                         ? shadeModeOverride : g_shadeMode;
@@ -2278,6 +2353,12 @@ static void renderMeshObject(const Model3D& mesh, const Matrix4& M, const Matrix
             }
         }
 
+        // 光栅着色用的 kd：贴图对象需要提亮时走 textureGain；
+        // face.color 保持原值，E 的世界空间光追 Kd 不变。
+        float faceKd[3] = {face.color[0] * textureGain.x,
+                           face.color[1] * textureGain.y,
+                           face.color[2] * textureGain.z};
+
         // 一次反射混色：Phong 片元和混合着色片元共用。
         auto applyReflectionBlend = [&](const Vec3& P, const Vec3& N, float c[3], bool allowCache) {
             if (!g_reflectionOn || !(g_cabinMode ? faceReflects : mirror)) return;
@@ -2349,14 +2430,14 @@ static void renderMeshObject(const Model3D& mesh, const Matrix4& M, const Matrix
             bool shadowed1 = useShadow && receiveShadow && g_shadowOn &&
                              shadowMapTest(P, g_shadowMap2, g_light2CameraToLight);
 
-            float kd[3] = {face.color[0], face.color[1], face.color[2]};
+            float kd[3] = {faceKd[0], faceKd[1], faceKd[2]};
             if (useTexture && g_textureOn && tex && tex->valid()) {
                 float t[3] = {1.0f, 1.0f, 1.0f};
                 if (g_bilinear) sampleBilinear(*tex, uv.x, uv.y, t);
                 else             sampleNearest(*tex, uv.x, uv.y, t);
-                kd[0] = face.color[0] * t[0];
-                kd[1] = face.color[1] * t[1];
-                kd[2] = face.color[2] * t[2];
+                kd[0] = faceKd[0] * t[0];
+                kd[1] = faceKd[1] * t[1];
+                kd[2] = faceKd[2] * t[2];
             }
             auto addEmission = [&]() {
                 c[0] += em.x * kd[0];
@@ -2438,7 +2519,7 @@ static void renderMeshObject(const Model3D& mesh, const Matrix4& M, const Matrix
                 shadePoint(P, Nn, vUVhy[j], vLit[j], false, false, false);
                 float emc[3] = {em.x, em.y, em.z};
                 for (int q = 0; q < 3; ++q) {
-                    vAmb[j][q] = caHy[q] + emc[q] * face.color[q];
+                    vAmb[j][q] = caHy[q] + emc[q] * faceKd[q];
                 }
             }
 
@@ -2651,7 +2732,7 @@ static void renderScene() {
             renderMeshObject(obj.mesh, obj.model, V, frustum,
                              obj.receiveShadow, obj.texture, obj.mirror,
                              &obj.emissive, obj.reflector, obj.reflectivity, obj.useFresnel,
-                             obj.shadeMode);
+                             obj.shadeMode, obj.textureGain);
         }
     } else if (g_objReady) {
         // 两个 pass：光源 pass 只写深度；相机 pass 着色时查这张深度图。

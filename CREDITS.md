@@ -47,3 +47,7 @@ Safe by CreativeTrio (CC0 1.0 / Public Domain) via Poly Pizza: https://poly.pizz
 ## 门帘布料（ambientCG Fabric079）
 
 Fabric079 texture from ambientCG (https://ambientcg.com/view?id=Fabric079), licensed CC0. 本项目只使用 Color 贴图，从 2K PNG 缩到 1024×1024 并转为 PPM（`assets/fabric/fabric079_color.ppm`），供门帘自由曲面后续接入使用；Normal/Roughness 未接入。
+
+## 保险箱金属漆面（ambientCG CorrugatedSteel007B）
+
+CorrugatedSteel007B texture from ambientCG (https://ambientcg.com/view?id=CorrugatedSteel007B), licensed CC0. 本项目只使用 Color 贴图，从 2K PNG 缩到 1024×1024 并转为 PPM（`assets/metal/corrugatedsteel007b_color.ppm`）。Normal / Displacement / Roughness / AO 未接入；Color 图里的竖向锈迹保留，但集装箱式压棱不会出现。
