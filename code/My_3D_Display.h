@@ -253,6 +253,8 @@ struct ScreenVertPN {
     my_homogeneous_point p;     // 视点空间位置
     my_homogeneous_point n;     // 视点空间法向（未单位化）
     my_homogeneous_point uv;    // 纹理坐标
+    float lit[3];               // 混合着色：顶点完整光照颜色（不含纹理）
+    float amb[3];               // 混合着色：顶点环境光+自发光（阴影时用）
 };
 
 // 当前正在着色的屏幕像素（仅供 main.cpp 的地板反射块缓存使用）
@@ -316,6 +318,67 @@ inline void fillTrianglePhong(ScreenVertPN a, ScreenVertPN b, ScreenVertPN c,
             shade(P, N, UV, col);
 
             // 显示前做一次 sRGB 编码；线性值不能直接 *255
+            auto to8 = [](float v) { return toSRGB8(v); };
+            putPixel(x, y, q, to8(col[0]), to8(col[1]), to8(col[2]));
+        }
+    }
+}
+
+// 混合着色：光照在顶点算（Gouraud），但 P/N/UV 仍逐像素插值，
+// 由回调逐像素做纹理采样/阴影/反射，避免 Gouraud 只有 4 个角采样纹理。
+template <typename Shader>
+inline void fillTriangleHybrid(ScreenVertPN a, ScreenVertPN b, ScreenVertPN c,
+                               Shader shade) {
+    float area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+    if (area < 0.0f) {
+        ScreenVertPN t = b; b = c; c = t;
+        area = -area;
+    }
+    if (area < 1e-6f) return;
+
+    float xmin = a.x, xmax = a.x, ymin = a.y, ymax = a.y;
+    if (b.x < xmin) xmin = b.x; if (b.x > xmax) xmax = b.x;
+    if (c.x < xmin) xmin = c.x; if (c.x > xmax) xmax = c.x;
+    if (b.y < ymin) ymin = b.y; if (b.y > ymax) ymax = b.y;
+    if (c.y < ymin) ymin = c.y; if (c.y > ymax) ymax = c.y;
+
+    int ix0 = (int)std::floor(xmin);
+    int ix1 = (int)std::ceil(xmax);
+    int iy0 = (int)std::floor(ymin);
+    int iy1 = (int)std::ceil(ymax);
+
+    for (int y = iy0; y <= iy1; ++y) {
+        for (int x = ix0; x <= ix1; ++x) {
+            float px = (float)x + 0.5f;
+            float py = (float)y + 0.5f;
+            float w0 = ((b.x - px) * (c.y - py) - (b.y - py) * (c.x - px)) / area;
+            float w1 = ((c.x - px) * (a.y - py) - (c.y - py) * (a.x - px)) / area;
+            float w2 = 1.0f - w0 - w1;
+            if (w0 < -RASTER_EDGE_EPS || w1 < -RASTER_EDGE_EPS ||
+                w2 < -RASTER_EDGE_EPS) continue;
+            float q = w0 * a.q + w1 * b.q + w2 * c.q;
+            if (q <= 1e-12f) continue;
+            auto mix = [&](float va, float vb, float vc) {
+                return (w0 * va * a.q + w1 * vb * b.q + w2 * vc * c.q) / q;
+            };
+            my_homogeneous_point P = {mix(a.p.x, b.p.x, c.p.x),
+                                      mix(a.p.y, b.p.y, c.p.y),
+                                      mix(a.p.z, b.p.z, c.p.z), 1.0f};
+            my_homogeneous_point N = {mix(a.n.x, b.n.x, c.n.x),
+                                      mix(a.n.y, b.n.y, c.n.y),
+                                      mix(a.n.z, b.n.z, c.n.z), 0.0f};
+            my_homogeneous_point UV = {mix(a.uv.x, b.uv.x, c.uv.x),
+                                       mix(a.uv.y, b.uv.y, c.uv.y), 0.0f, 0.0f};
+            float lit[3] = {mix(a.lit[0], b.lit[0], c.lit[0]),
+                            mix(a.lit[1], b.lit[1], c.lit[1]),
+                            mix(a.lit[2], b.lit[2], c.lit[2])};
+            float amb[3] = {mix(a.amb[0], b.amb[0], c.amb[0]),
+                            mix(a.amb[1], b.amb[1], c.amb[1]),
+                            mix(a.amb[2], b.amb[2], c.amb[2])};
+            float col[3] = {0.0f, 0.0f, 0.0f};
+            g_phongPixelX = x;
+            g_phongPixelY = y;
+            shade(P, N, UV, lit, amb, col);
             auto to8 = [](float v) { return toSRGB8(v); };
             putPixel(x, y, q, to8(col[0]), to8(col[1]), to8(col[2]));
         }

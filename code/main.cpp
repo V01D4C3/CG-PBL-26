@@ -137,6 +137,8 @@ struct SceneObject {
     Vec3 emissive = {0.0f, 0.0f, 0.0f};  // 自发光系数：c += emissive * kd
     bool reflector = false;              // cabin 地面一次反射（Lesson12 简化全局光照）
     float reflectivity = 0.12f;          // 该对象反射混合系数（floor 低、table 中、mirror 高）
+    bool useFresnel = false;             // 是否用 Schlick Fresnel 的视角变化
+    int shadeMode = -1;                  // -1=跟全局；0 flat / 1 gouraud / 2 phong / 3 hybrid
 };
 static std::vector<SceneObject> g_scene;
 static Model3D g_roomMesh;
@@ -396,6 +398,41 @@ static void addQuadFace(Model3D& mesh,
     mesh.faces.push_back(f);
 }
 
+// 把一面大墙按 su×sv 细分：混合着色是顶点光照，大四边形只有 4 个顶点时
+// 裁剪边界一换就会整面跳色；细分后顶点色采样更密。
+static void addSubdividedQuadFace(Model3D& mesh,
+                                  const my_homogeneous_point& a,
+                                  const my_homogeneous_point& b,
+                                  const my_homogeneous_point& c,
+                                  const my_homogeneous_point& d,
+                                  float nx, float ny, float nz,
+                                  float r, float g, float bl,
+                                  int su, int sv) {
+    for (int iv = 0; iv < sv; ++iv) {
+        for (int iu = 0; iu < su; ++iu) {
+            my_homogeneous_point q[4];
+            const float ts[2] = {(float)iu / su, (float)(iu + 1) / su};
+            const float vs[2] = {(float)iv / sv, (float)(iv + 1) / sv};
+            int qi = 0;
+            // 与 addQuadFace 的 a→b→c→d 绕序一致：v=0 边是 a-b，v=1 边是 d-c
+            for (int jv = 0; jv < 2; ++jv) {
+                for (int ju = 0; ju < 2; ++ju) {
+                    float t = ts[ju], v = vs[jv];
+                    float w00 = (1-t)*(1-v), w10 = t*(1-v);
+                    float w01 = (1-t)*v, w11 = t*v;
+                    q[qi].x = w00*a.x + w10*b.x + w01*d.x + w11*c.x;
+                    q[qi].y = w00*a.y + w10*b.y + w01*d.y + w11*c.y;
+                    q[qi].z = w00*a.z + w10*b.z + w01*d.z + w11*c.z;
+                    q[qi].w = 1.0f;
+                    ++qi;
+                }
+            }
+            // 这里给出的顺序是 a,b,d,c 的网格；转回四边形循环顺序 a,b,c,d
+            addQuadFace(mesh, q[0], q[1], q[3], q[2], nx, ny, nz, r, g, bl);
+        }
+    }
+}
+
 // 用 6 个四边形拼一个长方体；法向朝外部。
 static void addBoxFaces(Model3D& mesh,
                         float x0, float x1,
@@ -485,14 +522,16 @@ static void buildRoomBox(Model3D& room) {
 
     addQuadFace(room, {0, 0, 0}, {W, 0, 0}, {W, 0, D}, {0, 0, D},
                 0, 1, 0, floorC[0], floorC[1], floorC[2]);
-    addQuadFace(room, {0, 0, 0}, {W, 0, 0}, {W, H, 0}, {0, H, 0},
-                0, 0, 1, wallC[0], wallC[1], wallC[2]);
-    addQuadFace(room, {0, 0, D}, {W, 0, D}, {W, H, D}, {0, H, D},
-                0, 0, -1, wallC[0], wallC[1], wallC[2]);
-    addQuadFace(room, {0, 0, 0}, {0, 0, D}, {0, H, D}, {0, H, 0},
-                1, 0, 0, wallC[0], wallC[1], wallC[2]);
-    addQuadFace(room, {W, 0, 0}, {W, 0, D}, {W, H, D}, {W, H, 0},
-                -1, 0, 0, wallC[0], wallC[1], wallC[2]);
+    // 墙用 4×2 小四边形细分；Gouraud/混合着色的顶点光照更密，
+    // 减少大面裁剪边界切换时的亮度跳变（纹理 UV 仍按世界坐标连续）。
+    addSubdividedQuadFace(room, {0, 0, 0}, {W, 0, 0}, {W, H, 0}, {0, H, 0},
+                          0, 0, 1, wallC[0], wallC[1], wallC[2], 8, 4);
+    addSubdividedQuadFace(room, {0, 0, D}, {W, 0, D}, {W, H, D}, {0, H, D},
+                          0, 0, -1, wallC[0], wallC[1], wallC[2], 8, 4);
+    addSubdividedQuadFace(room, {0, 0, 0}, {0, 0, D}, {0, H, D}, {0, H, 0},
+                          1, 0, 0, wallC[0], wallC[1], wallC[2], 8, 4);
+    addSubdividedQuadFace(room, {W, 0, 0}, {W, 0, D}, {W, H, D}, {W, H, 0},
+                          -1, 0, 0, wallC[0], wallC[1], wallC[2], 8, 4);
     assignBoxUVs(room, ROOM_W, false);
     room.outwardNormals = true;
 }
@@ -889,6 +928,7 @@ static void initCabinScene() {
     room.texture = hasWallTex ? &g_texWall : nullptr;
     room.receiveShadow = true;
     room.castShadow = false;   // 房间只接收阴影，避免墙/顶大面积自遮挡
+    room.shadeMode = 3;        // 墙：混合（Gouraud光照+逐像素纹理）
     g_scene.push_back(room);
 
     if (!g_gridView) {
@@ -899,6 +939,7 @@ static void initCabinScene() {
         ceiling.texture = hasCeilingTex ? &g_texCeiling : nullptr;
         ceiling.receiveShadow = true;
         ceiling.castShadow = false;
+        ceiling.shadeMode = 3;     // 天花板：混合
         g_scene.push_back(ceiling);
     }
 
@@ -909,6 +950,8 @@ static void initCabinScene() {
     floor.texture = hasFloorTex ? &g_texFloorWood : nullptr;
     floor.reflector = true;   // 地面一次镜面反射（Lesson12 全局光照）
     floor.reflectivity = FLOOR_REFLECT_K;
+    floor.useFresnel = false; // 地板保持固定低反射，避免掠射时像镜子
+    floor.shadeMode = 3;       // 地板：混合（保留纹理/反射）
     floor.receiveShadow = true;
     floor.castShadow = false;
     g_scene.push_back(floor);
@@ -920,6 +963,7 @@ static void initCabinScene() {
     grid.receiveShadow = true;
     grid.castShadow = false;
     grid.visible = g_gridView || g_showGrid;
+    grid.shadeMode = 2;
     g_scene.push_back(grid);
 
     SceneObject table;
@@ -931,6 +975,8 @@ static void initCabinScene() {
     table.castShadow = true;
     table.reflector = true;   // 只对朝上的水平桌面反射（face 法向判断）
     table.reflectivity = REFLECTION_K;
+    table.useFresnel = true;  // 桌面用 Fresnel，但掠射上限 0.20
+    table.shadeMode = 3;       // 桌面：混合（保留纹理/反射）
     g_scene.push_back(table);
 
     bool hasParchmentTex = loadTextureAt("parchment.ppm", g_texParchment);
@@ -941,6 +987,7 @@ static void initCabinScene() {
     parchment.texture = hasParchmentTex ? &g_texParchment : nullptr;
     parchment.receiveShadow = true;
     parchment.castShadow = false;
+    parchment.shadeMode = 2;  // Q 的逐像素阴影/实验需要准确
     g_scene.push_back(parchment);
 
     SceneObject cabinet;
@@ -949,6 +996,7 @@ static void initCabinScene() {
     cabinet.texture = hasPlanksTex ? &g_texPlanks : nullptr;
     cabinet.receiveShadow = true;
     cabinet.castShadow = true;
+    cabinet.shadeMode = 2;
     g_scene.push_back(cabinet);
 
     if (mirrorObjReady) {
@@ -959,6 +1007,8 @@ static void initCabinScene() {
         mirror.mirror = true;
         mirror.model = matTranslate(MIRROR_POSITION.x, MIRROR_POSITION.y, MIRROR_POSITION.z);
         mirror.reflectivity = MIRROR_REFLECT_K;
+        mirror.useFresnel = true;
+        mirror.shadeMode = 2;  // 镜面反射需要逐像素
         mirror.receiveShadow = true;
         mirror.castShadow = false;
         g_scene.push_back(mirror);
@@ -970,6 +1020,7 @@ static void initCabinScene() {
         mirrorFrame.model = mirror.model;
         mirrorFrame.receiveShadow = true;
         mirrorFrame.castShadow = true;
+        mirrorFrame.shadeMode = 2;  // 锈金属细节：Phong
         g_scene.push_back(mirrorFrame);
     } else {
         SceneObject mirror;
@@ -977,6 +1028,8 @@ static void initCabinScene() {
         mirror.id = "mirror";
         mirror.mirror = true;
         mirror.reflectivity = MIRROR_REFLECT_K;
+        mirror.useFresnel = true;
+        mirror.shadeMode = 2;
         mirror.receiveShadow = true;
         mirror.castShadow = false;
         g_scene.push_back(mirror);
@@ -991,6 +1044,7 @@ static void initCabinScene() {
     safe.id = "safe";
     safe.receiveShadow = true;
     safe.castShadow = true;
+    safe.shadeMode = 2;        // OBJ 硬表面：Phong
     g_scene.push_back(safe);
 
     SceneObject lamp;
@@ -998,6 +1052,7 @@ static void initCabinScene() {
     lamp.id = "lamp";
     lamp.receiveShadow = false;
     lamp.castShadow = false;   // 灯自身不投影
+    lamp.shadeMode = 2;
     // 灯具自发光：不新增模型，仅让现有灯罩/吊杆不再因光源在内部而全黑。
     // 乘面颜色后灯罩呈暖铜色、吊杆呈暗褐色。
     lamp.emissive = {0.55f, 0.32f, 0.12f};
@@ -1009,6 +1064,7 @@ static void initCabinScene() {
     plaque.texture = hasTableTex ? &g_texTableWood : nullptr;
     plaque.receiveShadow = true;
     plaque.castShadow = true;
+    plaque.shadeMode = 2;
     g_scene.push_back(plaque);
 
     SceneObject door;
@@ -1017,6 +1073,7 @@ static void initCabinScene() {
     door.texture = hasPlanksTex ? &g_texPlanks : nullptr;
     door.receiveShadow = true;
     door.castShadow = true;
+    door.shadeMode = 2;
     g_scene.push_back(door);
 
     if (buildExhibitPiece(g_pieceMesh)) {
@@ -1026,6 +1083,7 @@ static void initCabinScene() {
         piece.model = matTranslate(PIECE_POSITION.x, PIECE_POSITION.y, PIECE_POSITION.z);
         piece.receiveShadow = true;
         piece.castShadow = true;
+        piece.shadeMode = 2;   // OBJ 曲面：Phong
         g_scene.push_back(piece);
     }
 
@@ -2041,8 +2099,11 @@ static void renderMeshObject(const Model3D& mesh, const Matrix4& M, const Matrix
                              const std::vector<Plane>& frustum, bool receiveShadow,
                              const Texture* tex, bool mirror,
                              const Vec3* emissive = nullptr, bool reflector = false,
-                             float reflectivity = 0.0f) {
+                             float reflectivity = 0.0f, bool useFresnel = false,
+                             int shadeModeOverride = -1) {
     if (mesh.vertices.empty() || mesh.faces.empty()) return;
+    int shadeMode = (g_shadeMode == 2 && shadeModeOverride >= 0)
+                        ? shadeModeOverride : g_shadeMode;
     Vec3 em = emissive ? *emissive : Vec3{0.0f, 0.0f, 0.0f};
 
     std::vector<my_homogeneous_point> world = applyModelTransform(mesh.vertices, M);
@@ -2217,19 +2278,79 @@ static void renderMeshObject(const Model3D& mesh, const Matrix4& M, const Matrix
             }
         }
 
+        // 一次反射混色：Phong 片元和混合着色片元共用。
+        auto applyReflectionBlend = [&](const Vec3& P, const Vec3& N, float c[3], bool allowCache) {
+            if (!g_reflectionOn || !(g_cabinMode ? faceReflects : mirror)) return;
+            Vec3 VvR = vecNormalize({-P.x, -P.y, -P.z});
+            float rc[3] = {0.0f, 0.0f, 0.0f};
+            bool got = false;
+            bool cacheHandled = false;
+            if (g_cabinMode && allowCache && !g_reflectionCache.empty()) {
+                int sx = g_phongPixelX + WIN_W / 2;
+                int sy = g_phongPixelY + WIN_H / 2;
+                if (sx >= 0 && sx < WIN_W && sy >= 0 && sy < WIN_H) {
+                    int bx = sx / REFLECTION_BLOCK;
+                    int by = sy / REFLECTION_BLOCK;
+                    if (bx < g_reflectionCacheW && by < g_reflectionCacheH) {
+                        size_t ci = ((size_t)by * (size_t)g_reflectionCacheW + (size_t)bx) * 3;
+                        cacheHandled = true;
+                        float flag = g_reflectionCache[ci];
+                        if (flag >= -1.5f) {
+                            if (flag >= 0.0f) {
+                                rc[0] = g_reflectionCache[ci + 0];
+                                rc[1] = g_reflectionCache[ci + 1];
+                                rc[2] = g_reflectionCache[ci + 2];
+                                got = true;
+                            }
+                        } else {
+                            if (reflectionColor(P, N, rc)) {
+                                g_reflectionCache[ci + 0] = rc[0];
+                                g_reflectionCache[ci + 1] = rc[1];
+                                g_reflectionCache[ci + 2] = rc[2];
+                                got = true;
+                            } else {
+                                g_reflectionCache[ci] = -1.0f;
+                            }
+                        }
+                    }
+                }
+            }
+            if (!cacheHandled) got = reflectionColor(P, N, rc);
+            if (!got) return;
+            float reflK = REFLECTION_K;
+            if (g_cabinMode && useFresnel) {
+                // Schlick Fresnel：正视低反射，掠射角反射增强；
+                // 木桌掠射上限 0.20，避免桌面边缘像玻璃/镜子。
+                float cosV = N.x * VvR.x + N.y * VvR.y + N.z * VvR.z;
+                if (cosV < 0.0f) cosV = 0.0f;
+                if (cosV > 1.0f) cosV = 1.0f;
+                float t = 1.0f - cosV;
+                float f0 = reflectivity;
+                float fmax = mirror ? 1.0f : 0.20f;
+                reflK = f0 + (fmax - f0) * t * t * t * t * t;
+            } else if (g_cabinMode) {
+                reflK = reflectivity;
+            }
+            for (int q = 0; q < 3; ++q) {
+                c[q] = c[q] * (1.0f - reflK) + rc[q] * reflK;
+            }
+        };
+
         // 统一的“某点光照”：Flat 用面中心+面法向，Gouraud 用各顶点。
         // 抽成一个 lambda，保证三种着色用的是同一套 Phong 公式，只是求值点不同。
         // uv 只在“纹理开”时使用：Kd' = Kd ⊙ T，且只乘漫反射，不乘环境光/高光。
         auto shadePoint = [&](const Vec3& P, const Vec3& N,
-                              const my_homogeneous_point& uv, float c[3]) {
+                              const my_homogeneous_point& uv, float c[3],
+                              bool useTexture = true, bool useShadow = true,
+                              bool useReflection = true) {
             Vec3 Vv = vecNormalize({-P.x, -P.y, -P.z});
-            bool shadowed0 = receiveShadow && g_shadowOn &&
+            bool shadowed0 = useShadow && receiveShadow && g_shadowOn &&
                              shadowMapTest(P, g_shadowMap, g_cameraToLight);
-            bool shadowed1 = receiveShadow && g_shadowOn &&
+            bool shadowed1 = useShadow && receiveShadow && g_shadowOn &&
                              shadowMapTest(P, g_shadowMap2, g_light2CameraToLight);
 
             float kd[3] = {face.color[0], face.color[1], face.color[2]};
-            if (g_textureOn && tex && tex->valid()) {
+            if (useTexture && g_textureOn && tex && tex->valid()) {
                 float t[3] = {1.0f, 1.0f, 1.0f};
                 if (g_bilinear) sampleBilinear(*tex, uv.x, uv.y, t);
                 else             sampleNearest(*tex, uv.x, uv.y, t);
@@ -2282,59 +2403,93 @@ static void renderMeshObject(const Model3D& mesh, const Matrix4& M, const Matrix
             addLight(g_lightPosView, g_lightIl, shadowed0);
             addLight(g_light2PosView, g_light2Il, shadowed1);
 
-            // 地面镜面：一次反射，命中颜色和本地颜色混合
-            if (g_reflectionOn && (g_cabinMode ? faceReflects : mirror)) {
-                float rc[3] = {0.0f, 0.0f, 0.0f};
-                bool got = false;
-                bool cacheHandled = false;
-                if (g_cabinMode && g_shadeMode == 2 && !g_reflectionCache.empty()) {
-                    int sx = g_phongPixelX + WIN_W / 2;
-                    int sy = g_phongPixelY + WIN_H / 2;
-                    if (sx >= 0 && sx < WIN_W && sy >= 0 && sy < WIN_H) {
-                        int bx = sx / REFLECTION_BLOCK;
-                        int by = sy / REFLECTION_BLOCK;
-                        if (bx < g_reflectionCacheW && by < g_reflectionCacheH) {
-                            size_t ci = ((size_t)by * (size_t)g_reflectionCacheW + (size_t)bx) * 3;
-                            cacheHandled = true;
-                            float flag = g_reflectionCache[ci];
-                            if (flag >= -1.5f) {
-                                if (flag >= 0.0f) {
-                                    rc[0] = g_reflectionCache[ci + 0];
-                                    rc[1] = g_reflectionCache[ci + 1];
-                                    rc[2] = g_reflectionCache[ci + 2];
-                                    got = true;
-                                }
-                            } else {
-                                if (reflectionColor(P, N, rc)) {
-                                    g_reflectionCache[ci + 0] = rc[0];
-                                    g_reflectionCache[ci + 1] = rc[1];
-                                    g_reflectionCache[ci + 2] = rc[2];
-                                    got = true;
-                                } else {
-                                    g_reflectionCache[ci] = -1.0f;
-                                }
-                            }
-                        }
-                    }
-                }
-                if (!cacheHandled) got = reflectionColor(P, N, rc);
-                if (got) {
-                    float reflK = g_cabinMode ? reflectivity : REFLECTION_K;
-                    for (int q = 0; q < 3; ++q) {
-                        c[q] = c[q] * (1.0f - reflK) + rc[q] * reflK;
-                    }
-                }
-            }
+            if (useReflection) applyReflectionBlend(P, N, c, shadeMode == 2);
             addEmission();
         };
 
-        if (g_shadeMode == 0) {
+        if (shadeMode == 0) {
             // Flat：整个面只算一次光，所有子三角形同色。
             // 颜色用“面法向 + 面中心”，不是把顶点颜色平均；否则就变成 Gouraud 了。
             float flatColor[3];
             shadePoint(faceCenter, faceN, faceCenterUV, flatColor);
             drawProjectedPolygon(drawPts, drawN, flatColor);
-        } else if (g_shadeMode == 1) {
+        } else if (shadeMode == 3 && g_lightingOn && g_lightMode == 0) {
+            // 混合着色：顶点算 Gouraud 光照（不含纹理/反射），片元再逐像素
+            // 插值 UV 采样纹理、查 shadow map、算反射；保留材质细节但省掉
+            // 逐像素的整套 Phong 光照公式。
+            float vLit[MAX_POLY_VERTS][3];
+            float vAmb[MAX_POLY_VERTS][3];
+            my_homogeneous_point vUVhy[MAX_POLY_VERTS];
+            float caHy[3];
+            shadeAmbient(g_ambientIl, MAT_KA, caHy);
+            for (int j = 0; j < drawN; ++j) {
+                Vec3 P = {drawPts[j].x, drawPts[j].y, drawPts[j].z};
+                Vec3 N;
+                if (allInside) {
+                    int idx = face.vIndices[(size_t)j];
+                    N = {viewN[(size_t)idx].x, viewN[(size_t)idx].y,
+                         viewN[(size_t)idx].z};
+                    vUVhy[j] = facePN[j].uv;
+                } else {
+                    N = {drawNormals[j].x, drawNormals[j].y, drawNormals[j].z};
+                    vUVhy[j] = drawUVs[j];
+                }
+                Vec3 Nn = vecNormalize(N);
+                shadePoint(P, Nn, vUVhy[j], vLit[j], false, false, false);
+                float emc[3] = {em.x, em.y, em.z};
+                for (int q = 0; q < 3; ++q) {
+                    vAmb[j][q] = caHy[q] + emc[q] * face.color[q];
+                }
+            }
+
+            my_homogeneous_point proj[MAX_POLY_VERTS];
+            ScreenVertPN sv[MAX_POLY_VERTS];
+            for (int j = 0; j < drawN; ++j) {
+                proj[j] = projectPoint(drawPts[j], usePerspective, PROJ_D,
+                                       ORTHO_HALF, ORTHO_HALF);
+                sv[j].x = proj[j].x * SCREEN_SCALE;
+                sv[j].y = proj[j].y * SCREEN_SCALE;
+                sv[j].q = proj[j].z;
+                sv[j].p = drawPts[j];
+                if (allInside) {
+                    int idx = face.vIndices[(size_t)j];
+                    sv[j].n = viewN[(size_t)idx];
+                    sv[j].uv = facePN[j].uv;
+                } else {
+                    sv[j].n = drawNormals[j];
+                    sv[j].uv = drawUVs[j];
+                }
+                for (int q = 0; q < 3; ++q) {
+                    sv[j].lit[q] = vLit[j][q];
+                    sv[j].amb[q] = vAmb[j][q];
+                }
+            }
+
+            auto hybridShade = [&](const my_homogeneous_point& P,
+                                   const my_homogeneous_point& N,
+                                   const my_homogeneous_point& uv,
+                                   const float lit[3], const float amb[3],
+                                   float c[3]) {
+                Vec3 Pv = {P.x, P.y, P.z};
+                Vec3 Nv = vecNormalize({N.x, N.y, N.z});
+                bool shadowed = g_shadowOn && receiveShadow &&
+                                shadowMapTest(Pv, g_shadowMap, g_cameraToLight);
+                float tc[3] = {1.0f, 1.0f, 1.0f};
+                if (g_textureOn && tex && tex->valid()) {
+                    if (g_bilinear) sampleBilinear(*tex, uv.x, uv.y, tc);
+                    else sampleNearest(*tex, uv.x, uv.y, tc);
+                }
+                for (int q = 0; q < 3; ++q) {
+                    if (shadowed) c[q] = amb[q];
+                    else c[q] = amb[q] + (lit[q] - amb[q]) * tc[q];
+                }
+                applyReflectionBlend(Pv, Nv, c, true);
+            };
+
+            for (int j = 1; j + 1 < drawN; ++j) {
+                fillTriangleHybrid(sv[0], sv[j], sv[j + 1], hybridShade);
+            }
+        } else if (shadeMode == 1) {
             // Gouraud：先在裁剪后的每个顶点算颜色，再在三角形内部插值。
             // 未裁剪用原顶点法向；裁剪过用 VertexPN 插值出的法向（同一个 t）。
             float vColor[MAX_POLY_VERTS][3];
@@ -2495,7 +2650,8 @@ static void renderScene() {
             if (!obj.visible) continue;
             renderMeshObject(obj.mesh, obj.model, V, frustum,
                              obj.receiveShadow, obj.texture, obj.mirror,
-                             &obj.emissive, obj.reflector, obj.reflectivity);
+                             &obj.emissive, obj.reflector, obj.reflectivity, obj.useFresnel,
+                             obj.shadeMode);
         }
     } else if (g_objReady) {
         // 两个 pass：光源 pass 只写深度；相机 pass 着色时查这张深度图。

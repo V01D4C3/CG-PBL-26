@@ -64,7 +64,8 @@ build\Release\main.exe
 - **人物棋子展品（OBJ）已接入**：`assets/statue/statue.obj`（Zsky 的 Statue，CC-BY，见根目录 `CREDITS.md`），id=`exhibit_piece`，带 Blender 里加好的底座，高 0.60，放在羊皮纸西北角 `(4.10, 1.143, 3.25)`。
 - **旧镜展品（OBJ）已接入**：`assets/mirror/mirror_glass.obj`（id=`mirror`，冷色镜面）+ `mirror_frame.obj`（id=`mirror_frame`，镜框/底座/支架贴 Poly Haven 锈金属）；镜心 M=(11.0,1.80,1.70)。
 - **E 实验三光追已接入并修复**：`X` 键或 `--raytrace` 触发 CPU 主射线 + 一次镜面反射；O3 在位命中 `plaque`，移开 O3（排除 plaque）命中 `safe`；复审修复记录见 `code/E实验三_光追反射日志.md` 第 8 节，E 待办见第 9 节。
-- **全局光照 v1（Lesson12 一次反射）**：cabin 的 `floor` 做低强度一次反射（`FLOOR_REFLECT_K=0.03`），`table` 顶面 `REFLECTION_K=0.12`，镜面玻璃 `mirror` 也走同一套一次反射（`MIRROR_REFLECT_K=0.80`）；`g_reflectionOn` 默认开，按 `J` 或 `--noreflect` 可关；反射三角形为视图空间 `SceneTri`，加了 AABB BVH + 2×2 屏幕块缓存（P2 headless 开反射约 51ms，关约 38ms）。
+- **全局光照 v1（Lesson12 一次反射）**：cabin 的 `floor` 做低强度一次反射（`FLOOR_REFLECT_K=0.03`），`table` 顶面 `REFLECTION_K=0.12`，镜面玻璃 `mirror` 也走同一套一次反射（`MIRROR_REFLECT_K=0.80`）；地板保持固定 `0.03` 低反射；桌面用 Schlick Fresnel（F0=0.12，掠射上限 0.20），镜子用 Fresnel（F0=0.80→1）；`g_reflectionOn` 默认开，按 `J` 或 `--noreflect` 可关；反射三角形为视图空间 `SceneTri`，加了 AABB BVH + 2×2 屏幕块缓存（P2 headless 开反射约 51ms，关约 38ms）。
+- **混合着色 + 墙面细分**：`room` 墙/`ceiling`/`floor`/`table` 用 `shadeMode=3`：顶点算 Gouraud 光照，片元逐像素插值 UV 采样纹理、查 shadow map、算反射（保留材质）；其余对象仍 Phong。四面墙用 `addSubdividedQuadFace()` 从 4 个整 quad 细分成 8×4 网格（共 128 quad，场景 faces 980→1104），消除第三行第五格→第二行第五格 z≈3.6 的裁剪边界亮度跳变。P2 headless：全 Phong 53.1ms → 混合 40.9ms（未细分）→ **细分后约 43.7–46.1ms**（反射开，关反射约 27.3–27.8ms）；与全 Phong 平均色差 10→5.6/255。纯 Gouraud 20.1ms 但纹理丢失。
 - **灯光/阴影基础 v1 已接入**：影子图已用 `g_shadowMapDirty` 做缓存（相机移动复用，木牌切 O2/O3 时重建）；单盏暖色主灯固定在 `LAMP_POSITION=(5,2.9,3)` + 很低冷色环境光 + 距离衰减；`buildSceneShadowMap` 对 `g_scene` 多物体生成主灯 shadow map；`SceneObject` 增加 `castShadow` 与 `emissive`；旧镜/保险箱/人物棋子/柜/桌/木牌/门投影，房间/地板/羊皮纸/镜面只接收；灯具现有模型用暖色自发光解决灯罩发黑。
 
 当前**没有**做的事（不要误以为已存在）：
