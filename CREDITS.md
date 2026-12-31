@@ -27,3 +27,19 @@ Rusty Metal 03 by Poly Haven (CC0): https://polyhaven.com/a/rusty_metal_03
 Safe by CreativeTrio (CC0 1.0 / Public Domain) via Poly Pizza: https://poly.pizza/m/N4egHD2Vms
 
 本项目将其作为保险箱展品；在 Blender 中编辑并导出为 `assets/safe/safetybox.obj`，接入时统一缩放、居中并放到房间右下角（`safe`，位置 (13.0, 0, 7.0)，高 1.5）。
+
+## 木纹（ambientCG）
+
+以下纹理均来自 ambientCG，CC0：
+
+- WoodFloor041: https://ambientcg.com/view?id=WoodFloor041 —— 主地板（floor），Color 贴图缩到 2K 并转为 PPM（`assets/wood/floor041_color.ppm`）。
+- Wood029: https://ambientcg.com/view?id=Wood029 —— 桌面与木牌（table/plaque），Color 贴图缩到 1K 并转为 PPM（`assets/wood/wood029_color.ppm`）。
+- Planks039: https://ambientcg.com/view?id=Planks039 —— 柜子与门（cabinet/door），Color 贴图缩到 1024×512（保持 2:1）并转为 PPM（`assets/wood/planks039_color.ppm`）。
+- WoodFloor051: https://ambientcg.com/view?id=WoodFloor051 —— 已下载备用，暂未使用。
+
+本项目只使用上述贴图的 Color 图（未接 Normal/Roughness/AO）。
+
+## 墙面灰泥（ambientCG）
+
+- PaintedPlaster010: https://ambientcg.com/view?id=PaintedPlaster010 —— room 墙面，Color 贴图缩到 1K 并转为 PPM（`assets/wood/paintedplaster010_color.ppm`）。
+- PaintedPlaster015: https://ambientcg.com/view?id=PaintedPlaster015 —— 独立 ceiling 天花板，Color 贴图缩到 1K 并转为 PPM（`assets/wood/paintedplaster015_color.ppm`）。

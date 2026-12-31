@@ -71,6 +71,7 @@ static bool g_bilinear = true;
 static bool g_shadowDebug = false;
 static bool g_cabinMode = true;
 static bool g_gridView = false;
+static bool g_showGrid = false;   // 地板格子线默认隐藏，G 键切换（--gridview 时强制显示）
 
 // 光源在“世界空间”定义：R 键绕世界 Y 转，每帧再乘 V 得到 g_lightPosView。
 // 这样光源不会跟着相机转，shadow map 也能用同一个世界空间光源。
@@ -137,6 +138,8 @@ struct SceneObject {
 };
 static std::vector<SceneObject> g_scene;
 static Model3D g_roomMesh;
+static Model3D g_ceilingMesh;
+static Model3D g_floorMesh;
 static Model3D g_gridMesh;
 static Model3D g_tableMesh;
 static Model3D g_parchmentMesh;
@@ -217,6 +220,8 @@ static const Vec3 MIRROR_POSITION = {11.0f, 1.125f, 1.70f};
 // 保险箱展品（OBJ）：放在右下角，高 1.5，底面贴地。
 static const Vec3 SAFE_POSITION = {13.0f, 0.0f, 7.0f};
 static const float SAFE_HEIGHT = 1.5f;
+// 俯视顺时针 90°：OBJ 的正面 +Z（南）转到 -X（西，朝向陈列室/P1）。
+static const float SAFE_YAW = -HALF_PI;
 
 // 模式切换、格点移动的相机平滑过渡。
 struct CameraTween {
@@ -245,6 +250,11 @@ static Texture g_texChecker;
 static Texture g_texTorus;
 static Texture g_texParchment;   // 羊皮纸纹理（ambientCG Paper005 Color）
 static Texture g_texRust;        // 镜框/底座的生锈金属纹理（Poly Haven rusty_metal_03）
+static Texture g_texFloorWood;   // 主地板（ambientCG WoodFloor041 Color）
+static Texture g_texTableWood;   // 桌面/木牌（ambientCG Wood029 Color）
+static Texture g_texPlanks;      // 柜子/门（ambientCG Planks039 Color）
+static Texture g_texWall;        // 墙面（ambientCG PaintedPlaster010 Color）
+static Texture g_texCeiling;     // 天花板（ambientCG PaintedPlaster015 Color）
 static bool g_objReady = false;
 static std::string g_objPath;
 
@@ -384,16 +394,72 @@ static void addBoxFaces(Model3D& mesh,
                 1, 0, 0, r, g, bl);
 }
 
-// 房间盒体：x∈[0,7]，z∈[0,4]，y∈[0,2.8]，法向朝内。
-// 格线调试图时暂时不生成顶面，方便从上方检查 7×4 格子。
+// 给程序几何补 UV：每个面按主法向选一个局部平面投影，
+// 用“整个对象最大边长”做统一尺度，保证 UV 落在 [0,1]（采样是 clamp，不是 repeat）。
+// swapXFaceUV=true 时把 ±X 面的 u 改沿 y（竖木板门用）。
+static void assignBoxUVs(Model3D& mesh, float scale, bool swapXFaceUV,
+                         float texAspect = 1.0f) {
+    if (mesh.vertices.empty() || scale < 1e-6f) return;
+    if (texAspect < 1e-6f) texAspect = 1.0f;
+    float mn[3], mx[3];
+    computeModelBounds(mesh, mn, mx);
+    // texAspect = 纹理宽/高；v 方向的世界跨度 = u 方向的跨度 / texAspect，
+    // 否则 2:1 的木板贴图会被压扁/拉长。
+    float vScale = scale / texAspect;
+    for (Face& f : mesh.faces) {
+        if (f.vIndices.size() < 3) continue;
+        const my_homogeneous_point& p0 = mesh.vertices[(size_t)f.vIndices[0]];
+        const my_homogeneous_point& p1 = mesh.vertices[(size_t)f.vIndices[1]];
+        const my_homogeneous_point& p2 = mesh.vertices[(size_t)f.vIndices[2]];
+        float ax = p1.x - p0.x, ay = p1.y - p0.y, az = p1.z - p0.z;
+        float bx = p2.x - p0.x, by = p2.y - p0.y, bz = p2.z - p0.z;
+        float nx = ay * bz - az * by;
+        float ny = az * bx - ax * bz;
+        float nz = ax * by - ay * bx;
+        int axis = 0;
+        if (std::fabs(ny) > std::fabs(nx) && std::fabs(ny) >= std::fabs(nz)) axis = 1;
+        else if (std::fabs(nz) > std::fabs(nx)) axis = 2;
+
+        int uvStart = (int)mesh.uvs.size();
+        for (size_t j = 0; j < f.vIndices.size(); ++j) {
+            const my_homogeneous_point& p = mesh.vertices[(size_t)f.vIndices[j]];
+            float u = 0.0f, v = 0.0f;
+            if (axis == 1) {                 // ±Y 大面：xz 平面
+                u = (p.x - mn[0]) / scale;
+                v = (p.z - mn[2]) / vScale;
+            } else if (axis == 0) {          // ±X 大面：yz 平面
+                if (swapXFaceUV) {
+                    u = (p.y - mn[1]) / scale;
+                    v = (p.z - mn[2]) / vScale;
+                } else {
+                    u = (p.z - mn[2]) / scale;
+                    v = (p.y - mn[1]) / vScale;
+                }
+            } else {                         // ±Z 大面：xy 平面
+                u = (p.x - mn[0]) / scale;
+                v = (p.y - mn[1]) / vScale;
+            }
+            if (u < 0.0f) u = 0.0f; if (u > 1.0f) u = 1.0f;
+            if (v < 0.0f) v = 0.0f; if (v > 1.0f) v = 1.0f;
+            mesh.uvs.push_back(my_homogeneous_point(u, v, 0.0f, 0.0f));
+        }
+        f.vtIndices.resize(f.vIndices.size());
+        for (size_t j = 0; j < f.vIndices.size(); ++j) {
+            f.vtIndices[j] = uvStart + (int)j;
+        }
+    }
+}
+
+// 房间墙体和地板：x∈[0,14]，z∈[0,8]，y∈[0,4.2]，法向朝内。
+// 天花板单独由 buildCeiling() 生成，便于墙/顶用不同材质。
 static void buildRoomBox(Model3D& room) {
     room = Model3D();
     const float W = ROOM_W;
     const float D = ROOM_D;
     const float H = ROOM_H;
     const float floorC[3] = {0.18f, 0.14f, 0.10f};
-    const float wallC[3]  = {0.27f, 0.30f, 0.25f};
-    const float ceilC[3]  = {0.12f, 0.12f, 0.10f};
+    // PaintedPlaster010 的 tint；地板已被独立 floor 对象盖住。
+    const float wallC[3]  = {0.80f, 0.82f, 0.78f};
 
     addQuadFace(room, {0, 0, 0}, {W, 0, 0}, {W, 0, D}, {0, 0, D},
                 0, 1, 0, floorC[0], floorC[1], floorC[2]);
@@ -405,11 +471,31 @@ static void buildRoomBox(Model3D& room) {
                 1, 0, 0, wallC[0], wallC[1], wallC[2]);
     addQuadFace(room, {W, 0, 0}, {W, 0, D}, {W, H, D}, {W, H, 0},
                 -1, 0, 0, wallC[0], wallC[1], wallC[2]);
-    if (!g_gridView) {
-        addQuadFace(room, {0, H, 0}, {W, H, 0}, {W, H, D}, {0, H, D},
-                    0, -1, 0, ceilC[0], ceilC[1], ceilC[2]);
-    }
+    assignBoxUVs(room, ROOM_W, false);
     room.outwardNormals = true;
+}
+
+// 独立天花板（PaintedPlaster015），与墙面分开后可用不同纹理和 tint。
+// 格线俯视图不加入这个对象（否则会挡住从上方看的 7×4 格子）。
+static void buildCeiling(Model3D& ceiling) {
+    ceiling = Model3D();
+    const float ceilC[3] = {0.36f, 0.36f, 0.35f};
+    addQuadFace(ceiling, {0, ROOM_H, 0}, {ROOM_W, ROOM_H, 0},
+                {ROOM_W, ROOM_H, ROOM_D}, {0, ROOM_H, ROOM_D},
+                0, -1, 0, ceilC[0], ceilC[1], ceilC[2]);
+    assignBoxUVs(ceiling, ROOM_W, false);
+    ceiling.outwardNormals = true;
+}
+
+// 独立地表：盖在 room 的地板之上（避免 room 的墙/顶也吃到地板纹理）。
+// 放在 y=0.01，地面格线仍在 y=0.03，不冲突。
+static void buildFloor(Model3D& floor) {
+    floor = Model3D();
+    addQuadFace(floor, {0, 0.01f, 0}, {ROOM_W, 0.01f, 0},
+                {ROOM_W, 0.01f, ROOM_D}, {0, 0.01f, ROOM_D},
+                0, 1, 0, 1.0f, 0.96f, 0.90f);
+    assignBoxUVs(floor, ROOM_W, false);
+    floor.outwardNormals = true;
 }
 
 // 地面 7×4 格：把 13 条线段变成贴地的薄四边形，不用纹理。
@@ -449,8 +535,9 @@ static void buildTable(Model3D& table) {
     const float thickness = 0.12f;
     const float legH = top - thickness;
     const float legW = 0.18f;
-    const float topC[3] = {0.34f, 0.24f, 0.16f};
-    const float legC[3] = {0.22f, 0.16f, 0.11f};
+    // 颜色作为 Wood029 的 tint；纹理本身已带深色木纹，不再乘旧的低亮度纯色。
+    const float topC[3] = {0.95f, 0.92f, 0.88f};
+    const float legC[3] = {0.72f, 0.68f, 0.63f};
 
     addBoxFaces(table, x0, x1, top - thickness, top, z0, z1,
                 topC[0], topC[1], topC[2]);
@@ -465,6 +552,7 @@ static void buildTable(Model3D& table) {
                         legC[0], legC[1], legC[2]);
         }
     }
+    assignBoxUVs(table, 6.0f, false);
     table.outwardNormals = true;
 }
 
@@ -499,7 +587,8 @@ static void buildCabinet(Model3D& cabinet) {
     cabinet = Model3D();
     // 柜子与桌子同高：顶面 y = 1.125。
     addBoxFaces(cabinet, 8.0f, 12.0f, 0.0f, 1.125f, 0.0f, 2.0f,
-                0.30f, 0.22f, 0.14f);
+                0.95f, 0.90f, 0.82f);
+    assignBoxUVs(cabinet, 4.0f, false, 2.0f);   // Planks039 是 2:1
     cabinet.outwardNormals = true;
 }
 
@@ -665,7 +754,8 @@ static void buildLamp(Model3D& lamp) {
 static void buildPlaque(Model3D& plaque) {
     plaque = Model3D();
     addBoxFaces(plaque, -0.4f, 0.4f, -0.03f, 0.03f, -0.4f, 0.4f,
-                0.55f, 0.36f, 0.20f);
+                0.95f, 0.87f, 0.75f);
+    assignBoxUVs(plaque, 0.8f, false);
     plaque.outwardNormals = true;
 }
 
@@ -674,7 +764,10 @@ static void buildDoor(Model3D& door) {
     // 门板白模：右墙 z∈[4.2,5.8]，原高 2.2，提高到 3.0。
     const float DOOR_HEIGHT = 3.0f;
     addBoxFaces(door, 13.90f, 13.99f, 0.0f, DOOR_HEIGHT, 4.2f, 5.8f,
-                0.24f, 0.17f, 0.11f);
+                0.82f, 0.78f, 0.72f);
+    // 门宽 z=1.6m 时 v 跨度 = 1.6/(scale/2) 要 ≤ 1 → scale=3.2；
+    // 否则门右半边 v 会 clamp 在 1，木纹被压扁。
+    assignBoxUVs(door, 3.2f, true, 2.0f);   // 门板竖铺：u 沿 y；Planks039 2:1
     door.outwardNormals = true;
 }
 
@@ -746,6 +839,8 @@ static void setPlaquePose(int pose) {
 
 static void initCabinScene() {
     buildRoomBox(g_roomMesh);
+    if (!g_gridView) buildCeiling(g_ceilingMesh);
+    buildFloor(g_floorMesh);
     buildGridGeometry(g_gridMesh);
     buildTable(g_tableMesh);
     buildParchment(g_parchmentMesh);
@@ -759,13 +854,40 @@ static void initCabinScene() {
     buildDoor(g_doorMesh);
     g_scene.clear();
 
+    bool hasFloorTex = loadTextureAt("wood/floor041_color.ppm", g_texFloorWood);
+    bool hasTableTex = loadTextureAt("wood/wood029_color.ppm", g_texTableWood);
+    bool hasPlanksTex = loadTextureAt("wood/planks039_color.ppm", g_texPlanks);
+    bool hasWallTex = loadTextureAt("wood/paintedplaster010_color.ppm", g_texWall);
+    bool hasCeilingTex = loadTextureAt("wood/paintedplaster015_color.ppm", g_texCeiling);
+
     SceneObject room;
     room.mesh = g_roomMesh;
     room.model = matIdentity();
     room.id = "room";
+    room.texture = hasWallTex ? &g_texWall : nullptr;
     room.receiveShadow = true;
     room.castShadow = false;   // 房间只接收阴影，避免墙/顶大面积自遮挡
     g_scene.push_back(room);
+
+    if (!g_gridView) {
+        SceneObject ceiling;
+        ceiling.mesh = g_ceilingMesh;
+        ceiling.model = matIdentity();
+        ceiling.id = "ceiling";
+        ceiling.texture = hasCeilingTex ? &g_texCeiling : nullptr;
+        ceiling.receiveShadow = true;
+        ceiling.castShadow = false;
+        g_scene.push_back(ceiling);
+    }
+
+    SceneObject floor;
+    floor.mesh = g_floorMesh;
+    floor.model = matIdentity();
+    floor.id = "floor";
+    floor.texture = hasFloorTex ? &g_texFloorWood : nullptr;
+    floor.receiveShadow = true;
+    floor.castShadow = false;
+    g_scene.push_back(floor);
 
     SceneObject grid;
     grid.mesh = g_gridMesh;
@@ -773,12 +895,14 @@ static void initCabinScene() {
     grid.id = "grid";
     grid.receiveShadow = true;
     grid.castShadow = false;
+    grid.visible = g_gridView || g_showGrid;
     g_scene.push_back(grid);
 
     SceneObject table;
     table.mesh = g_tableMesh;
     table.model = matIdentity();
     table.id = "table";
+    table.texture = hasTableTex ? &g_texTableWood : nullptr;
     table.receiveShadow = true;
     table.castShadow = true;
     g_scene.push_back(table);
@@ -796,6 +920,7 @@ static void initCabinScene() {
     SceneObject cabinet;
     cabinet.mesh = g_cabinetMesh;
     cabinet.id = "cabinet";
+    cabinet.texture = hasPlanksTex ? &g_texPlanks : nullptr;
     cabinet.receiveShadow = true;
     cabinet.castShadow = true;
     g_scene.push_back(cabinet);
@@ -832,7 +957,8 @@ static void initCabinScene() {
     SceneObject safe;
     safe.mesh = g_safeMesh;
     safe.model = safeObjReady
-        ? matTranslate(SAFE_POSITION.x, SAFE_POSITION.y, SAFE_POSITION.z)
+        ? matMultiply(matTranslate(SAFE_POSITION.x, SAFE_POSITION.y, SAFE_POSITION.z),
+                      matRotateY(SAFE_YAW))
         : matIdentity();
     safe.id = "safe";
     safe.receiveShadow = true;
@@ -852,6 +978,7 @@ static void initCabinScene() {
     SceneObject plaque;
     plaque.mesh = g_plaqueMesh;
     plaque.id = "plaque";
+    plaque.texture = hasTableTex ? &g_texTableWood : nullptr;
     plaque.receiveShadow = true;
     plaque.castShadow = true;
     g_scene.push_back(plaque);
@@ -859,6 +986,7 @@ static void initCabinScene() {
     SceneObject door;
     door.mesh = g_doorMesh;
     door.id = "door";
+    door.texture = hasPlanksTex ? &g_texPlanks : nullptr;
     door.receiveShadow = true;
     door.castShadow = true;
     g_scene.push_back(door);
@@ -2243,6 +2371,15 @@ static void keyboard(unsigned char key, int, int) {
             if (!g_moveKeys['f']) toggleMoveMode();
             g_moveKeys['f'] = true;
             break;
+        case 'g':
+            if (!g_moveKeys['g']) {
+                g_showGrid = !g_showGrid;
+                SceneObject* grid = findSceneObject("grid");
+                if (grid) grid->visible = g_gridView || g_showGrid;
+                std::printf("[格子线] %s\n", (g_gridView || g_showGrid) ? "显示" : "隐藏");
+            }
+            g_moveKeys['g'] = true;
+            break;
         case 'r':
             resetPlayerCamera();
             break;
@@ -2465,6 +2602,7 @@ static void printHelp() {
             "鼠标左键拖动 自由模式转动视角；格点模式横向拖动触发 90° 转向\n"
             "R           回到 P2 固定机位\n"
             "F           切换：自由模式 / 格点模式\n"
+            "G           显示 / 隐藏地板格子线（默认隐藏）\n"
             "1-4         草稿机位 P0/P1/P2/P3（回到自由模式）\n"
             "5           草稿木牌在 O2 / O3 间切换\n"
             "X           E 实验三：CPU 主射线 + 镜面反射日志（旧镜 M / 移开 O3 命中保险箱）\n"

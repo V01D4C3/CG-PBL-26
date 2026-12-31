@@ -57,20 +57,21 @@ build\Release\main.exe
 - 3×2 桌子（桌高 1.125）和桌上羊皮纸平面；
 - `SceneObject` + `g_scene` 场景对象列表，`renderScene()` 已按列表渲染；
 - 第一人称相机 `CabinCamera`：自由模式（眼高 2.0）/ 格点模式（眼高 1.8，四个 90° 朝向）；
-- `F` 切换两种模式，`R` 回 P2，`W/S`/`↑↓` 前进后退；自由模式 `A/D`/`←→` 左右横移、鼠标左键拖动转向；格点模式 `A/D`/`←→` 转 90°；
+- `F` 切换两种模式，`R` 回 P2，`W/S`/`↑↓` 前进后退；自由模式 `A/D`/`←→` 左右横移、鼠标左键拖动转向；格点模式 `A/D`/`←→` 转 90°；`G` 显示/隐藏地板格子线（默认隐藏，`--gridview` 时强制显示）；
 - 模式切换、走格、转向的平滑过渡（smootherstep）；
 - 修复三角形共享边漏色：`RASTER_EDGE_EPS`（`My_3D_Display.h`）。
 - **第二周草稿已接入**：柜子、主灯、木牌、门等占位白模、羊皮纸 2K 纸纹理、P0–P3 占位机位（见下节）；旧镜/保险箱已换成正式 OBJ。
 - **人物棋子展品（OBJ）已接入**：`assets/statue/statue.obj`（Zsky 的 Statue，CC-BY，见根目录 `CREDITS.md`），id=`exhibit_piece`，带 Blender 里加好的底座，高 0.60，放在羊皮纸西北角 `(4.10, 1.143, 3.25)`。
 - **旧镜展品（OBJ）已接入**：`assets/mirror/mirror_glass.obj`（id=`mirror`，冷色镜面）+ `mirror_frame.obj`（id=`mirror_frame`，镜框/底座/支架贴 Poly Haven 锈金属）；镜心 M=(11.0,1.80,1.70)。
 - **E 实验三光追已接入并修复**：`X` 键或 `--raytrace` 触发 CPU 主射线 + 一次镜面反射；O3 在位命中 `plaque`，移开 O3（排除 plaque）命中 `safe`；复审修复记录见 `code/E实验三_光追反射日志.md` 第 8 节，E 待办见第 9 节。
-- **灯光/阴影基础 v1 已接入**：影子图已用 `g_shadowMapDirty` 做缓存（相机移动复用，木牌切 O2/O3 时重建；缓存版本本地待推）；单盏暖色主灯固定在 `LAMP_POSITION=(5,2.9,3)` + 很低冷色环境光 + 距离衰减；`buildSceneShadowMap` 对 `g_scene` 多物体生成主灯 shadow map；`SceneObject` 增加 `castShadow` 与 `emissive`；旧镜/保险箱/人物棋子/柜/桌/木牌/门投影，房间/地板/羊皮纸/镜面只接收；灯具现有模型用暖色自发光解决灯罩发黑。
+- **灯光/阴影基础 v1 已接入**：影子图已用 `g_shadowMapDirty` 做缓存（相机移动复用，木牌切 O2/O3 时重建）；单盏暖色主灯固定在 `LAMP_POSITION=(5,2.9,3)` + 很低冷色环境光 + 距离衰减；`buildSceneShadowMap` 对 `g_scene` 多物体生成主灯 shadow map；`SceneObject` 增加 `castShadow` 与 `emissive`；旧镜/保险箱/人物棋子/柜/桌/木牌/门投影，房间/地板/羊皮纸/镜面只接收；灯具现有模型用暖色自发光解决灯罩发黑。
 
 当前**没有**做的事（不要误以为已存在）：
 
 - 还没有 B 样条路线、暂停/回位；
 - 已有 3 个 OBJ 展品（人物棋子、旧镜、保险箱）；门帘自由曲面未做；
 - C 实验一（羊皮纸过近平面）和 D 实验二（阴影）的日志还没接入；2D 导航未做；E 的实验三光追已接入，但完整的“同机位 CPU 光追（直接光 + 一次间接光开/关）”仍未完成。
+- **木纹贴图 v1 + 墙面灰泥（本地待审）**：独立 `floor` 对象贴 WoodFloor041（2K）；桌子/木牌贴 Wood029（1K）；柜子/门贴 Planks039（1K, 2:1 竖向门板）；`room` 的墙面贴 PaintedPlaster010（1K），独立 `ceiling` 天花板贴 PaintedPlaster015（1K，tint 压暗）；程序几何用 `assignBoxUVs()` 补了 UV，`WoodFloor051` 备用未用。
 - 已修保险箱法向：`buildSafeObj()` 用 `loadObjFile(..., true)` 按 OBJ 自带 `vn` 拆顶点（136 → 378 顶点），硬表面恢复平面/倒角法向，不再把箱子平均成圆滑曲面；`My_Obj_Loader` 的默认路径（其他 OBJ）仍保持平均法向。
 
 > 注意：开题 PPT 第 6 页写的第一周切片（“P2 静态主链路 + 3 件 OBJ + 阴影”）与实际进度不一致；实际第一周完成的是白模场景 + 交互。后续写报告/答辩口径要按实际状态更正。
@@ -84,11 +85,13 @@ build\Release\main.exe
 | `cabinet` | 白模柜子，与桌子同高 | x∈[8,12], z∈[0,2]，高 1.125 |
 | `mirror` | 旧镜镜面（OBJ：`assets/mirror/mirror_glass.obj`，仅 4 面平板，单色冷色材质，不贴锈纹理） | 中心 `M=(11.0, 1.80, 1.70)`，镜面法线 +Z，立在柜顶 |
 | `mirror_frame` | 旧镜镜框 + 底座 + 支架（OBJ：`assets/mirror/mirror_frame.obj`，222 面） | 贴生锈金属纹理 `assets/mirror/rusty_metal_03_diff.ppm`（源 4K 缩到 1K）；与镜面同一位置 |
-| `safe` | 保险箱展品（OBJ：`assets/safe/safetybox.obj`，源 FBX 在 `source/`） | 高 1.5，居中放在 `(13.0, 0, 7.0)`，底面贴地；当前用统一金属灰绿色，贴图/主题后续再调 |
+| `safe` | 保险箱展品（OBJ：`assets/safe/safetybox.obj`，源 FBX 在 `source/`） | 高 1.5，居中放在 `(13.0, 0, 7.0)`，底面贴地；已俯视顺时针转 90°（正面朝西/陈列室，`SAFE_YAW=-HALF_PI`）；当前用统一金属灰绿色 |
 | `lamp` | 主灯占位（灯罩 + 吊杆） | 灯位 `L=(5.00, 2.90, 3.00)`，D 用它做点光源 |
 | `plaque` | 可移动木牌（局部坐标原点在中心，靠 `model` 平移） | 默认 O2，按 `5` 在 `O2/O3` 间切换 |
 | `door` | 门板白模（代码生成，无 OBJ） | 右墙 z∈[4.2,5.8]，高 3.0（原 2.2），厚 0.09；在 `buildDoor()` 里改 |
 | `parchment` | 羊皮纸，已接 2K 纸纹理 `assets/parchment.ppm`（源图 `assets/parchment/Paper005_Color.png`） | 有 UV；`g_textureOn=true` |
+| `floor` | 独立地表对象（y=0.01，位于 room 地板之上、格线之下），程序生成 | 贴 `assets/wood/floor041_color.ppm`（ambientCG WoodFloor041，2K）；`buildFloor()` + `assignBoxUVs(floor, ROOM_W)` |
+| 桌/柜/木牌/门 | 程序几何，已补 UV | 桌子/木牌 `Wood029`（`assets/wood/wood029_color.ppm`）；柜子/门 `Planks039`（`assets/wood/planks039_color.ppm`）；改法见 AGENTS 第 5 节 |
 | `exhibit_piece` | 人物棋子展品（OBJ，带底座） | 来源 `assets/statue/statue.obj`，高 0.60，放在 `(4.10, 1.143, 3.25)`；许可 CC-BY 见 `CREDITS.md` |
 
 草稿坐标常量（`main.cpp` 顶部）：

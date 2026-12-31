@@ -57,17 +57,19 @@ build\Release\main.exe
 
 - `main.cpp`
   - 场景数据：`SceneObject { Model3D mesh; Matrix4 model; const Texture* texture; std::string id; bool mirror; visible; receiveShadow; bool castShadow; Vec3 emissive; }`、`std::vector<SceneObject> g_scene`。
-  - 场景几何：`addQuadFace`（自动按目标法向修正绕序）、`addBoxFaces`、`buildRoomBox`、`buildGridGeometry`、`buildTable`、`buildParchment`、`buildCabinet`、`buildMirror`（占位回退）、`buildMirrorModels`（真实 OBJ）、`buildSafe`（占位回退）、`buildSafeObj`（真实 OBJ）、`buildLamp`、`buildPlaque`、`buildDoor`、`initCabinScene`。
+  - 场景几何：`addQuadFace`（自动按目标法向修正绕序）、`addBoxFaces`、`assignBoxUVs`（按面主法向做平面 UV，`scale` 是 u 方向世界跨度，`texAspect=纹理宽/高` 修正 v 跨度；`swapXFaceUV` 给门板竖铺）、`buildRoomBox`（墙+旧地板）、`buildCeiling`（独立天花板，PaintedPlaster015）、`buildFloor`（独立地板 quad，y=0.01）、`buildGridGeometry`、`buildTable`、`buildParchment`、`buildCabinet`、`buildMirror`（占位回退）、`buildMirrorModels`（真实 OBJ）、`buildSafe`（占位回退）、`buildSafeObj`（真实 OBJ）、`buildLamp`、`buildPlaque`、`buildDoor`、`initCabinScene`。
   - 对象查找/木牌：`findSceneObject(id)`、`setPlaquePose(0=O2,1=O3)`（会 `markShadowMapDirty()`）、`g_plaquePose`。
   - 相机：`CabinCamera { Vec3 eye; float yaw; float pitch; }`，`g_player`，`buildPlayerView`，`resetPlayerCamera`。
   - 移动：`enum MoveMode { MOVE_FREE, MOVE_GRID }`，`g_moveMode`，`canStand`，`updatePlayer`，`stepGrid`，`startGridTurn`，`startCameraTween`，`updateCameraTween`，`toggleMoveMode`。
-  - 输入：`keyboard` / `keyboardUp` / `special` / `specialUp` / `mouse` / `motion` / `cabinTimer`；`1`–`4` 调 `goToAnchor(P0..P3)`，`5` 切换木牌 O2/O3。
+  - 输入：`keyboard` / `keyboardUp` / `special` / `specialUp` / `mouse` / `motion` / `cabinTimer`；`1`–`4` 调 `goToAnchor(P0..P3)`，`5` 切换木牌 O2/O3，`G` 切换 `g_showGrid`（地板格子线）。
   - 渲染：`renderMeshObject`（裁剪/投影/光栅/光照/纹理，末参数 `const Vec3* emissive`）、`renderScene`（按 `g_scene` 循环渲染）、`rasterizeShadowMesh`/`buildShadowMap`（旧单 mesh）、`buildSceneShadowMap`（cabin 多物体主灯阴影图）、`shadePoint`、`rayTriangle`、`shadeHit`、`reflectionColor`（后几个是旧船场景路径，cabin 模式当前没有用）。
   - 光照基础（A 暂补 D）：`lightAttenuation()`（cabin 的 `1/(1+0.12d²)`）、`g_lightProjD`（主灯 FOV）、`g_ambientIl`（cabin 冷色低环境光）、`g_lightIl`（暖色主灯）；`renderScene` 中 cabin 主灯固定在 `LAMP_POSITION`，`g_lightView = buildLookAt(LAMP_POSITION, (5,0.8,4), +Y)`；每帧 `buildSceneShadowMap(g_scene, ...)`；`--noshadow/--notex/--lightmode` 生效。
   - 实验三世界空间光追（E）：`RayTriW`、`buildRayWorldTris`、`rayTriW`、`RayHit`、`raycastWorld`、`shadeHitWorld`（用 `eye-P` 作视点向量）、`reportReflection`、`runRaytraceExperiment3`；`--raytrace` / `--plaque 1` / 窗口 `X` 触发；详见 `code/E实验三_光追反射日志.md`。
   - 常量：`CELL_SIZE=2.0`、`ROOM_W=7*CELL_SIZE`、`ROOM_D=4*CELL_SIZE`、`ROOM_H=4.2`、`GRID_EYE_HEIGHT=1.8`、`FREE_EYE_HEIGHT=2.0`、`PLAYER_RADIUS=0.33`。
   - 草稿机位 `g_anchors[4]`；草稿坐标 `Q_POSITION`、`E_POSITION`、`M_POSITION`、`O2_POSITION`、`O3_POSITION`、`LAMP_POSITION`、`PIECE_POSITION`、`MIRROR_POSITION`、`SAFE_POSITION`（均在世界坐标）。
+  - 安全箱朝向：`SAFE_YAW=-HALF_PI`，`safe.model = T(SAFE_POSITION) * R_y(SAFE_YAW)`（俯视顺时针 90°，正面 +Z→-X 朝西）。
   - 注意：`buildShadowMap`、`buildReflectionTris`、`reflectionColor` 仍是旧 Lesson12 单 mesh 逻辑（legacy 路径）；cabin 下灯光/阴影已开启、光栅化反射关闭；羊皮纸 2K 纹理已开启。shadow map 已做缓存：`g_shadowMapDirty` 仅在初始化、灯光/投影物体变化（例如 `setPlaquePose` 切 O2/O3）时置脏重建；相机移动复用。已加 `lamp.emissive=(0.55,0.32,0.12)` 避免灯具发黑。
+  - 木纹 v1 + 墙灰泥：`g_texFloorWood`/`g_texTableWood`/`g_texPlanks`/`g_texWall` 在 `initCabinScene` 用 `loadTextureAt("wood/..._color.ppm", ...)` 只加载一次；`room`/`floor`/`table`/`cabinet`/`plaque`/`door` 的 `.texture` 设置同处；`buildRoomBox` 末尾 `assignBoxUVs(room, ROOM_W)`（wallC/ceilC 为 tint），`buildTable`/`buildCabinet`/`buildDoor`/`buildPlaque` 末尾调用 `assignBoxUVs`；各 builder 里的颜色现在是纹理 tint（接近 1，不再乘旧深色）。
 - `My_Grid.h`：`GridSegment`、`buildGridSegments`，硬编码 7 列 × 4 行（8 竖 + 5 横 = 13 条线）。
 - `My_3D_Display.h`：自写光栅化；`fillTriangleGouraud`、`fillTrianglePhong`、`fillPolygonET`；`RASTER_EDGE_EPS=1e-5f` 修复共享边漏色，不要删。
 - `My_Model3D.h` / `My_Obj_Loader.h`：面、顶点、OBJ 加载。`loadObjFile(..., useAuthoredNormals=true)` 会按 `(v,vn)` 拆顶点并使用 OBJ 自带 `vn`（保险箱启用；其他 OBJ 默认仍按共享顶点平均法向）。
@@ -89,10 +91,12 @@ build\Release\main.exe
 - 格点模式：`W/S` 或 `↑/↓` 一次一格；`A/D` 或 `←/→` 平滑转 90°；鼠标横向拖动超过阈值触发 90° 转向；俯仰锁 0；眼高 1.8。
 - 视角方向与角色方向共用同一个 `g_player.yaw`；当前没有独立 bodyYaw。自由模式左右键只平移，不转向。
 - `F` 切换自由/格点，切换和走格/转向均用 `smootherstep`；格点只在四个 90° 朝向下。
-- 场景除羊皮纸 2K 纹理外都是纯色面；cabin 默认 `g_lightingOn=true`、`g_shadowOn=true`、`g_textureOn=true`、`g_reflectionOn=false`；`g_nearZ=0.1`。
+- 地板格子线默认隐藏（`g_showGrid=false`，grid 对象 `visible=false`）；按 `G` 切换显示；`--gridview` 时 `grid.visible=true`（俯视检查仍看得到格子）；格子线只影响显示，不影响 `stepGrid`/`canStand`。
+- 程序几何 floor/table/cabinet/plaque/door 已补 UV + 颜色纹理（WoodFloor041 / Wood029 / Planks039）；room 墙贴 PaintedPlaster010（1K，`assignBoxUVs(room, ROOM_W)`），独立 `ceiling` 贴 PaintedPlaster015（1K，`assignBoxUVs(ceiling, ROOM_W)`；gridview 时不加入 g_scene）；羊皮纸、镜框纹理已有；grid/lamp/safe/exhibit_piece 仍纯色。cabin 默认 `g_lightingOn=true`、`g_shadowOn=true`、`g_textureOn=true`、`g_reflectionOn=false`；`g_nearZ=0.1`。
 - 主灯单盏暖色 `(1.0,0.80,0.55)`，cabin 环境光 `(0.08,0.11,0.10)`，距离衰减 `1/(1+0.12d²)`；第二盏灯强度 0；主灯固定 `LAMP_POSITION`；灯光/材质颜色后续可调。
 - `SceneObject` 投影/接收标记：投影 = 桌子/柜子/镜框/保险箱/人物棋子/木牌/门；只接收 = 房间/格子/羊皮纸/镜面；灯自身不投影。`lamp`/`lamp_bulb` 的现有模型自发光用 `lamp.emissive`，无新增模型。
-- 已接入 `parchment.ppm` 纸纹理和 UV。
+- 已接入 `parchment.ppm` 纸纹理和 UV；木纹分配：floor=WoodFloor041（2K），table/plaque=Wood029（1K），cabinet/door=Planks039（1K，2:1），room 墙=PaintedPlaster010（1K），ceiling=PaintedPlaster015（1K，`buildCeiling()`，不在 room mesh 里；`g_gridView` 时不生成/不加入）；WoodFloor051 备用未加载。
+- **自己改木纹的路**：换图只改 `initCabinScene()` 里对应 `loadTextureAt("wood/...")` + `.texture`；调纹理密度改各 builder 的 `assignBoxUVs(mesh, scale, swapXFaceUV, texAspect)` 第 2 个参数（越大纹理越稀）；调明暗/色调改对应 builder 里 `addBoxFaces` 的 r,g,b（现在是 tint）；门竖铺看 `buildDoor` 的 `swapXFaceUV=true` 与 scale=3.2；地板单独在 `buildFloor()`。
 - `g_anchors[4]` 只是占位机位；`My_BSpline` 路线、暂停/回位、二维导航仍没有。
 - E 的 `--raytrace` / `X` 已能用：固定 P3 眼位 → 命中 `mirror` → 一次反射；O3 在位命中 `plaque`，移开 O3 命中 `safe`；实验期间若木牌在 O2 会临时摆到 O3 后恢复。
 
@@ -100,11 +104,11 @@ build\Release\main.exe
 
 | id | 说明 |
 |---|---|
-| `room` / `grid` / `table` / `parchment` | 基础场景 |
+| `room` / `ceiling` / `grid` / `floor` / `table` / `parchment` | 基础场景（room=墙；ceiling 独立；floor 独立，y=0.01） |
 | `cabinet` | 白模柜子 x[8,12] z[0,2] 高1.125（与桌子同高） |
 | `mirror` | 旧镜**镜面** OBJ（`assets/mirror/mirror_glass.obj`），冷色单色材质、不贴锈纹理；竖面，法线 +Z，中心 M=(11.0,1.80,1.70) |
 | `mirror_frame` | 旧镜**镜框+底座+支架** OBJ（`assets/mirror/mirror_frame.obj`），贴 `assets/mirror/rusty_metal_03_diff.ppm` |
-| `safe` | 保险箱展品 OBJ（`assets/safe/safetybox.obj`，源 `source/Safe.fbx`）；高 1.5，居中放在 `(13.0,0,7.0)`，底面贴地；按 `vn` 拆顶点后 378 顶点（使用原 OBJ 法向）；`buildSafeObj()` 加载失败时回退白模 |
+| `safe` | 保险箱展品 OBJ（`assets/safe/safetybox.obj`，源 `source/Safe.fbx`）；高 1.5，居中放在 `(13.0,0,7.0)`，底面贴地；已俯视顺时针转 90°（`SAFE_YAW=-HALF_PI`，正面 +Z→-X 朝西）；按 `vn` 拆顶点后 378 顶点（使用原 OBJ 法向）；`buildSafeObj()` 加载失败时回退白模 |
 | `lamp` | 主灯占位几何；点光源位置用 `LAMP_POSITION` |
 | `plaque` | 可移动木牌；网格局部原点在中心，位置在 `model` 里 |
 | `door` | 门板白模（代码生成，`buildDoor()`，右墙 z∈[4.2,5.8]，x∈[13.90,13.99]，高 3.0） |
@@ -158,7 +162,7 @@ ver1 ── A 改文件1 ── A 提交并 push
 ## 8. 待解决问题（每次做完更新）
 
 - Windows 构建已在真实 Windows 上验证（2026-12-24：`build_windows.bat` 与 CMake Win32 Release 均可编译并 `--headless` 出图；改动用 `glut_extra_win32.cpp` 垫片和 `SetConsoleOutputCP(65001)`）；macOS 侧本轮未重验。
-- 灯光/阴影基础已在 cabin 启用（单主灯、多物体 shadow map、距离衰减、冷色低环境光）；`buildSceneShadowMap` 已做脏标记缓存（相机移动不重建，灯/投影物变化重建；本地待审/待推）；旧 `buildShadowMap` 仍留给 legacy 路径；羊皮纸已换 2K 纸纹理。
+- 灯光/阴影基础已在 cabin 启用（单主灯、多物体 shadow map、距离衰减、冷色低环境光）；`buildSceneShadowMap` 已做脏标记缓存（相机移动不重建，灯/投影物变化重建）；旧 `buildShadowMap` 仍留给 legacy 路径；羊皮纸已换 2K 纸纹理。
 - 已修保险箱法向：`buildSafeObj()` 调用 `loadObjFile(..., true)` 按 `(v,vn)` 拆顶点，保留 OBJ 原始法向；第 4→5 格亮斑跳变问题验证消失。其他 OBJ 默认仍用共享顶点平均法向。
 - 占位机位已实现；B 样条路线、暂停/回位仍未实现。
 - E 实验三已接入并修复；E 待办见 `code/E实验三_光追反射日志.md` 第 9 节（Windows 复测、正式保险箱复测、完整同机位光追等）。
