@@ -64,14 +64,14 @@ build\Release\main.exe
 - **人物棋子展品（OBJ）已接入**：`assets/statue/statue.obj`（Zsky 的 Statue，CC-BY，见根目录 `CREDITS.md`），id=`exhibit_piece`，带 Blender 里加好的底座，高 0.60，放在羊皮纸西北角 `(4.10, 1.143, 3.25)`。
 - **旧镜展品（OBJ）已接入**：`assets/mirror/mirror_glass.obj`（id=`mirror`，冷色镜面）+ `mirror_frame.obj`（id=`mirror_frame`，镜框/底座/支架贴 Poly Haven 锈金属）；镜心 M=(11.0,1.80,1.70)。
 - **E 实验三光追已接入并修复**：`X` 键或 `--raytrace` 触发 CPU 主射线 + 一次镜面反射；O3 在位命中 `plaque`，移开 O3（排除 plaque）命中 `safe`；复审修复记录见 `code/E实验三_光追反射日志.md` 第 8 节，E 待办见第 9 节。
-- **灯光/阴影基础 v1 已接入**：单盏暖色主灯固定在 `LAMP_POSITION=(5,2.9,3)` + 很低冷色环境光 + 距离衰减；`buildSceneShadowMap` 对 `g_scene` 多物体生成主灯 shadow map；`SceneObject` 增加 `castShadow` 与 `emissive`；旧镜/保险箱/人物棋子/柜/桌/木牌/门投影，房间/地板/羊皮纸/镜面只接收；灯具现有模型用暖色自发光解决灯罩发黑。
+- **灯光/阴影基础 v1 已接入**：影子图已用 `g_shadowMapDirty` 做缓存（相机移动复用，木牌切 O2/O3 时重建；缓存版本本地待推）；单盏暖色主灯固定在 `LAMP_POSITION=(5,2.9,3)` + 很低冷色环境光 + 距离衰减；`buildSceneShadowMap` 对 `g_scene` 多物体生成主灯 shadow map；`SceneObject` 增加 `castShadow` 与 `emissive`；旧镜/保险箱/人物棋子/柜/桌/木牌/门投影，房间/地板/羊皮纸/镜面只接收；灯具现有模型用暖色自发光解决灯罩发黑。
 
 当前**没有**做的事（不要误以为已存在）：
 
 - 还没有 B 样条路线、暂停/回位；
 - 已有 3 个 OBJ 展品（人物棋子、旧镜、保险箱）；门帘自由曲面未做；
 - C 实验一（羊皮纸过近平面）和 D 实验二（阴影）的日志还没接入；2D 导航未做；E 的实验三光追已接入，但完整的“同机位 CPU 光追（直接光 + 一次间接光开/关）”仍未完成。
-- 已知视觉问题：保险箱 OBJ 自带的 `vn` 被 `My_Obj_Loader` 忽略，硬表面法向被平均成平滑法向，Phong 高光会显得像圆滑盒子；待修法向。
+- 已修保险箱法向：`buildSafeObj()` 用 `loadObjFile(..., true)` 按 OBJ 自带 `vn` 拆顶点（136 → 378 顶点），硬表面恢复平面/倒角法向，不再把箱子平均成圆滑曲面；`My_Obj_Loader` 的默认路径（其他 OBJ）仍保持平均法向。
 
 > 注意：开题 PPT 第 6 页写的第一周切片（“P2 静态主链路 + 3 件 OBJ + 阴影”）与实际进度不一致；实际第一周完成的是白模场景 + 交互。后续写报告/答辩口径要按实际状态更正。
 

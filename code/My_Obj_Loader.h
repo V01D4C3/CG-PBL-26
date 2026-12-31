@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -43,6 +44,7 @@ struct ObjLoadReport {
     float center[3] = {0, 0, 0};//平移到原点的中心
     float sphereRadius = 1;     //归一化前包围球半径
     float normalizeScale = 1;   //统一缩放系数
+    int verticesAfterNormalSplit = 0;  //按 (v,vn) 拆顶点后的顶点数；0=未拆
 
     double parseMs = 0;         //解析耗时
     double normalizeMs = 0;     //归一化耗时
@@ -129,7 +131,8 @@ inline bool objFaceNormal(const Model3D& m, const std::vector<int>& idx, float n
 }
 
 //读文件并组织 Model3D。成功返回 true，失败时 report.error 给出原因。
-inline bool loadObjFile(const std::string& path, Model3D& out, ObjLoadReport& report) {
+inline bool loadObjFile(const std::string& path, Model3D& out, ObjLoadReport& report,
+                        bool useAuthoredNormals = false) {
     using Clock = std::chrono::high_resolution_clock;
     Clock::time_point t0 = Clock::now();
 
@@ -150,7 +153,7 @@ inline bool loadObjFile(const std::string& path, Model3D& out, ObjLoadReport& re
     out.vertices.reserve(32768);
     out.faces.reserve(65536);
 
-    //vt/vn 只用于索引校验和日志，渲染管线目前只用位置
+    // vt 用于纹理坐标；vn 默认只做索引校验，需要时可按 (v,vn) 拆顶点后使用
     std::vector<my_homogeneous_point> texcoords;
     std::vector<my_homogeneous_point> normals;
     std::vector<Face> rawFaces;
@@ -302,6 +305,54 @@ inline bool loadObjFile(const std::string& path, Model3D& out, ObjLoadReport& re
         } else {
             n.x = 0.0f; n.y = 0.0f; n.z = 1.0f; n.w = 0.0f;
         }
+    }
+
+    // 可选：使用 OBJ 自带的 vn，按 (v, vn) 拆顶点。
+    // 硬表面（如保险箱）的每个面角法向可能不同；如果仍把相邻面法向
+    // 平均到共享顶点上，平面会被插值成圆滑曲面，Phong 高光会出现假峰。
+    // 拆顶点后同一位置可以保留多个法向，渲染器仍只用“每顶点法向”，
+    // 不需要改着色/光栅管线。
+    if (useAuthoredNormals) {
+        std::vector<my_homogeneous_point> oldVertices = out.vertices;
+        std::vector<my_homogeneous_point> oldNormals = out.normals;
+        std::vector<my_homogeneous_point> newVertices;
+        std::vector<my_homogeneous_point> newNormals;
+        std::map<std::pair<int, int>, int> cornerToVertex;
+        for (Face& f : out.faces) {
+            for (size_t j = 0; j < f.vIndices.size(); ++j) {
+                int vi = f.vIndices[j];
+                int ni = (j < f.vnIndices.size()) ? f.vnIndices[j] : -1;
+                bool hasVn = (ni >= 0 && ni < vnTotal);
+                std::pair<int, int> key(vi, hasVn ? ni : -1);
+                std::map<std::pair<int, int>, int>::iterator it = cornerToVertex.find(key);
+                int newIndex;
+                if (it == cornerToVertex.end()) {
+                    newIndex = static_cast<int>(newVertices.size());
+                    cornerToVertex[key] = newIndex;
+                    newVertices.push_back(oldVertices[vi]);
+                    if (hasVn) {
+                        my_homogeneous_point n = normals[(size_t)ni];
+                        float len = std::sqrt(n.x * n.x + n.y * n.y + n.z * n.z);
+                        if (len > 1e-12f) {
+                            n.x /= len; n.y /= len; n.z /= len; n.w = 0.0f;
+                        } else {
+                            n = oldNormals[(size_t)vi];
+                        }
+                        newNormals.push_back(n);
+                    } else {
+                        newNormals.push_back(oldNormals[(size_t)vi]);
+                    }
+                } else {
+                    newIndex = it->second;
+                }
+                f.vIndices[j] = newIndex;
+            }
+            // 法向已经写进 out.normals（每顶点一个），不再按角点引用 vn。
+            f.vnIndices.assign(f.vIndices.size(), -1);
+        }
+        report.verticesAfterNormalSplit = static_cast<int>(newVertices.size());
+        out.vertices.swap(newVertices);
+        out.normals.swap(newNormals);
     }
 
     // 纹理坐标：有 vt 就原样复制（Face.vtIndices 按角点索引它）；

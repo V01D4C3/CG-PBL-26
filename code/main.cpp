@@ -95,6 +95,8 @@ static float g_lightProjD = -1.5f;   // 光源投影面，控制光源 FOV（越
 static const float SHADOW_BIAS = 0.05f;
 static std::vector<float> g_shadowMap;
 static std::vector<float> g_shadowMap2;
+static bool g_shadowMapDirty = true;   // 光源或投影物体变化时才重建主灯 shadow map
+static void markShadowMapDirty() { g_shadowMapDirty = true; }
 static Matrix4 g_lightView = matIdentity();
 static Matrix4 g_cameraToLight = matIdentity();
 static Matrix4 g_light2View = matIdentity();
@@ -611,7 +613,7 @@ static bool buildSafeObj(Model3D& safe) {
     const char* used = nullptr;
     for (const char* c : candidates) {
         safe = Model3D();
-        if (loadObjFile(c, safe, rep)) { used = c; break; }
+        if (loadObjFile(c, safe, rep, true)) { used = c; break; }  // 保留 OBJ 自带 vn
     }
     if (!used) {
         std::printf("[OBJ] 保险箱加载失败：%s\n", rep.error.c_str());
@@ -639,9 +641,13 @@ static bool buildSafeObj(Model3D& safe) {
         f.color[2] = 0.33f;
     }
     safe.outwardNormals = true;
-    std::printf("[OBJ] %s: %d 顶点, %d 面, 高 %.3f -> %.3f\n",
+    std::printf("[OBJ] %s: %d 顶点, %d 面, 高 %.3f -> %.3f",
                 used, (int)safe.vertices.size(), (int)safe.faces.size(),
                 height, SAFE_HEIGHT);
+    if (rep.verticesAfterNormalSplit > 0) {
+        std::printf("（按 vn 拆顶点: %d -> %d）", rep.vRead, rep.verticesAfterNormalSplit);
+    }
+    std::printf("\n");
     return true;
 }
 
@@ -735,6 +741,7 @@ static void setPlaquePose(int pose) {
     g_plaquePose = (pose == 1) ? 1 : 0;
     const Vec3& p = g_plaquePose ? O3_POSITION : O2_POSITION;
     plaque->model = matTranslate(p.x, p.y, p.z);
+    markShadowMapDirty();   // 木牌是投影物体，位置改变后阴影图失效
 }
 
 static void initCabinScene() {
@@ -883,6 +890,7 @@ static void initCabinScene() {
     g_ambientIl[1] = 0.11f;
     g_ambientIl[2] = 0.10f;
     g_lightProjD = -0.8f;            // 主灯 FOV 放广，覆盖桌面/羊皮纸
+    markShadowMapDirty();            // 初始化后首次渲染必须生成阴影图
 
     // 草稿坐标打印，方便 C/D/E 写实验日志时对照。
     std::printf("[draft] Q=(%.2f,%.2f,%.2f) E=(%.2f,%.2f,%.2f) "
@@ -2076,9 +2084,10 @@ static void renderScene() {
             : buildParallelFrustum(g_nearZ, FAR_Z, ORTHO_HALF, ORTHO_HALF);
 
     if (g_cabinMode) {
-        if (g_shadowOn) {
+        if (g_shadowOn && (g_shadowMapDirty || g_shadowMap.empty())) {
             buildSceneShadowMap(g_scene, g_lightView, g_shadowMap);
             g_shadowMap2.clear();  // cabin 只保留主灯一张阴影图
+            g_shadowMapDirty = false;
         }
         for (const auto& obj : g_scene) {
             if (!obj.visible) continue;
