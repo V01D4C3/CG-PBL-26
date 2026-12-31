@@ -19,6 +19,15 @@
 | `plaster/paintedplaster010_color.ppm` | PaintedPlaster010 | 2K → 1024×1024 | `room` 四面墙 |
 | `plaster/paintedplaster015_color.ppm` | PaintedPlaster015 | 2K → 1024×1024 | 独立 `ceiling` 天花板 |
 
+## 布料（ambientCG，CC0；门帘用，尚未接入）
+
+| 文件 | ambientCG ID | 原图 → 当前尺寸 | 状态 |
+|---|---|---|---|
+| `fabric/fabric079_color.ppm` | Fabric079 | 2K Color → 1024×1024 PPM | 门帘（B 的自由曲面）材质已备，等门帘对象/UV 接入 |
+
+- 只导出了 Color 图；Normal / Roughness / Displacement 未接入，原始 ZIP 未提交。
+- 来源：https://ambientcg.com/view?id=Fabric079
+
 ## 其他已用纹理
 
 | 文件 | 来源 | 用在 |

@@ -71,7 +71,7 @@ build\Release\main.exe
 当前**没有**做的事（不要误以为已存在）：
 
 - 还没有 B 样条路线、暂停/回位；
-- 已有 3 个 OBJ 展品（人物棋子、旧镜、保险箱）；门帘自由曲面未做；
+- 已有 3 个 OBJ 展品（人物棋子、旧镜、保险箱）；门帘自由曲面未做（Fabric079 布料 Color 已备：`assets/fabric/fabric079_color.ppm`，待接）；
 - C 实验一（羊皮纸过近平面）和 D 实验二（阴影）的日志还没接入；2D 导航未做；E 的实验三光追已接入，但完整的“同机位 CPU 光追（直接光 + 一次间接光开/关）”仍未完成。
 - **木纹贴图 v1 + 墙面灰泥**：独立 `floor` 对象贴 WoodFloor041（2K）；桌子/木牌贴 Wood029（1K）；柜子/门贴 Planks039（1K, 2:1 竖向门板）；`room` 的墙面贴 PaintedPlaster010（1K），独立 `ceiling` 天花板贴 PaintedPlaster015（1K，tint 压暗）；程序几何用 `assignBoxUVs()` 补了 UV，`WoodFloor051` 备用未用。
 - 已修保险箱法向：`buildSafeObj()` 用 `loadObjFile(..., true)` 按 OBJ 自带 `vn` 拆顶点（136 → 378 顶点），硬表面恢复平面/倒角法向，不再把箱子平均成圆滑曲面；`My_Obj_Loader` 的默认路径（其他 OBJ）仍保持平均法向。

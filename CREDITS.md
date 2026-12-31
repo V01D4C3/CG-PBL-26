@@ -43,3 +43,7 @@ Safe by CreativeTrio (CC0 1.0 / Public Domain) via Poly Pizza: https://poly.pizz
 
 - PaintedPlaster010: https://ambientcg.com/view?id=PaintedPlaster010 —— room 墙面，Color 贴图缩到 1K 并转为 PPM（`assets/plaster/paintedplaster010_color.ppm`）。
 - PaintedPlaster015: https://ambientcg.com/view?id=PaintedPlaster015 —— 独立 ceiling 天花板，Color 贴图缩到 1K 并转为 PPM（`assets/plaster/paintedplaster015_color.ppm`）。
+
+## 门帘布料（ambientCG Fabric079）
+
+Fabric079 texture from ambientCG (https://ambientcg.com/view?id=Fabric079), licensed CC0. 本项目只使用 Color 贴图，从 2K PNG 缩到 1024×1024 并转为 PPM（`assets/fabric/fabric079_color.ppm`），供门帘自由曲面后续接入使用；Normal/Roughness 未接入。
