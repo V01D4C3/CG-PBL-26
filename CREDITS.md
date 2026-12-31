@@ -41,5 +41,5 @@ Safe by CreativeTrio (CC0 1.0 / Public Domain) via Poly Pizza: https://poly.pizz
 
 ## 墙面灰泥（ambientCG）
 
-- PaintedPlaster010: https://ambientcg.com/view?id=PaintedPlaster010 —— room 墙面，Color 贴图缩到 1K 并转为 PPM（`assets/wood/paintedplaster010_color.ppm`）。
-- PaintedPlaster015: https://ambientcg.com/view?id=PaintedPlaster015 —— 独立 ceiling 天花板，Color 贴图缩到 1K 并转为 PPM（`assets/wood/paintedplaster015_color.ppm`）。
+- PaintedPlaster010: https://ambientcg.com/view?id=PaintedPlaster010 —— room 墙面，Color 贴图缩到 1K 并转为 PPM（`assets/plaster/paintedplaster010_color.ppm`）。
+- PaintedPlaster015: https://ambientcg.com/view?id=PaintedPlaster015 —— 独立 ceiling 天花板，Color 贴图缩到 1K 并转为 PPM（`assets/plaster/paintedplaster015_color.ppm`）。

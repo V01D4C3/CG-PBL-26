@@ -135,6 +135,8 @@ struct SceneObject {
     bool receiveShadow = false;
     bool castShadow = true;
     Vec3 emissive = {0.0f, 0.0f, 0.0f};  // 自发光系数：c += emissive * kd
+    bool reflector = false;              // cabin 地面一次反射（Lesson12 简化全局光照）
+    float reflectivity = 0.12f;          // 该对象反射混合系数（floor 低、table 中、mirror 高）
 };
 static std::vector<SceneObject> g_scene;
 static Model3D g_roomMesh;
@@ -242,10 +244,30 @@ struct SceneTri {
     Vec3 a, b, c;
     Vec3 na, nb, nc;
     float kd[3];
+    const Texture* tex = nullptr;
+    my_homogeneous_point uva = my_homogeneous_point(0, 0, 0, 0);
+    my_homogeneous_point uvb = my_homogeneous_point(0, 0, 0, 0);
+    my_homogeneous_point uvc = my_homogeneous_point(0, 0, 0, 0);
+    Vec3 emissive = {0.0f, 0.0f, 0.0f};
 };
 static std::vector<SceneTri> g_sceneTris;
+struct ReflectionBVHNode {
+    Vec3 mn, mx;
+    int left = -1;
+    int right = -1;
+    int start = 0;
+    int count = 0;
+};
+static std::vector<ReflectionBVHNode> g_reflBVH;
+static std::vector<int> g_reflOrder;
 static bool g_reflectionOn = true;
-static const float REFLECTION_K = 0.45f;
+static const float REFLECTION_K = 0.12f;        // 木地板/木桌：低反射率，不能像镜面
+static const float MIRROR_REFLECT_K = 0.80f;    // 镜面玻璃：真正的镜子反射
+static const float FLOOR_REFLECT_K = 0.03f;     // 地板单独更低（反射面积大，看起来更明显）
+static const int REFLECTION_BLOCK = 2;     // 地板反射每 2×2 像素块求一次
+static std::vector<float> g_reflectionCache;
+static int g_reflectionCacheW = 0;
+static int g_reflectionCacheH = 0;
 static Texture g_texChecker;
 static Texture g_texTorus;
 static Texture g_texParchment;   // 羊皮纸纹理（ambientCG Paper005 Color）
@@ -857,8 +879,8 @@ static void initCabinScene() {
     bool hasFloorTex = loadTextureAt("wood/floor041_color.ppm", g_texFloorWood);
     bool hasTableTex = loadTextureAt("wood/wood029_color.ppm", g_texTableWood);
     bool hasPlanksTex = loadTextureAt("wood/planks039_color.ppm", g_texPlanks);
-    bool hasWallTex = loadTextureAt("wood/paintedplaster010_color.ppm", g_texWall);
-    bool hasCeilingTex = loadTextureAt("wood/paintedplaster015_color.ppm", g_texCeiling);
+    bool hasWallTex = loadTextureAt("plaster/paintedplaster010_color.ppm", g_texWall);
+    bool hasCeilingTex = loadTextureAt("plaster/paintedplaster015_color.ppm", g_texCeiling);
 
     SceneObject room;
     room.mesh = g_roomMesh;
@@ -885,6 +907,8 @@ static void initCabinScene() {
     floor.model = matIdentity();
     floor.id = "floor";
     floor.texture = hasFloorTex ? &g_texFloorWood : nullptr;
+    floor.reflector = true;   // 地面一次镜面反射（Lesson12 全局光照）
+    floor.reflectivity = FLOOR_REFLECT_K;
     floor.receiveShadow = true;
     floor.castShadow = false;
     g_scene.push_back(floor);
@@ -905,6 +929,8 @@ static void initCabinScene() {
     table.texture = hasTableTex ? &g_texTableWood : nullptr;
     table.receiveShadow = true;
     table.castShadow = true;
+    table.reflector = true;   // 只对朝上的水平桌面反射（face 法向判断）
+    table.reflectivity = REFLECTION_K;
     g_scene.push_back(table);
 
     bool hasParchmentTex = loadTextureAt("parchment.ppm", g_texParchment);
@@ -932,6 +958,7 @@ static void initCabinScene() {
         mirror.id = "mirror";
         mirror.mirror = true;
         mirror.model = matTranslate(MIRROR_POSITION.x, MIRROR_POSITION.y, MIRROR_POSITION.z);
+        mirror.reflectivity = MIRROR_REFLECT_K;
         mirror.receiveShadow = true;
         mirror.castShadow = false;
         g_scene.push_back(mirror);
@@ -949,6 +976,7 @@ static void initCabinScene() {
         mirror.mesh = g_mirrorMesh;
         mirror.id = "mirror";
         mirror.mirror = true;
+        mirror.reflectivity = MIRROR_REFLECT_K;
         mirror.receiveShadow = true;
         mirror.castShadow = false;
         g_scene.push_back(mirror);
@@ -1009,7 +1037,8 @@ static void initCabinScene() {
 
     // 第一版阴森灯光基础：单盏暖色主灯 + 很低冷色环境光 + 硬阴影。
     // 不覆盖命令行 --noshadow / --notex / --lightmode，方便 headless 对照。
-    g_reflectionOn = false;          // 地面旧反射关闭；E 的镜面实验走独立 CPU 光追
+    // 地面一次镜面反射（Lesson12 简化全局光照）默认开启；J 或 --noreflect 可关。
+    // E 的镜面实验仍走独立 CPU 光追。
     g_lightIl[0] = 1.0f;
     g_lightIl[1] = 0.80f;
     g_lightIl[2] = 0.55f;
@@ -1502,9 +1531,12 @@ static void buildSceneShadowMap(const std::vector<SceneObject>& scene,
 //---------------------------------------------------------------------------
 // 全局光照：完整船三角形列表 + 一次镜面反射
 //---------------------------------------------------------------------------
-static void buildReflectionTris(const Model3D& mesh, const Matrix4& M, const Matrix4& V) {
-    g_sceneTris.clear();
+// 把单个对象展开成视图空间反射三角形；保留贴图指针、角点 UV 和自发光，
+// 这样地面反射里的木纹/灰泥/灯罩不会退化成纯色。
+static void appendReflectionMesh(const Model3D& mesh, const Matrix4& M, const Matrix4& V,
+                                 const Texture* tex, const Vec3& emissive) {
     if (mesh.vertices.empty()) return;
+    if (mesh.normals.size() != mesh.vertices.size()) return;
 
     std::vector<my_homogeneous_point> world = applyModelTransform(mesh.vertices, M);
     std::vector<my_homogeneous_point> view = applyViewTransform(world, V);
@@ -1533,9 +1565,40 @@ static void buildReflectionTris(const Model3D& mesh, const Matrix4& M, const Mat
             t.kd[0] = f.color[0];
             t.kd[1] = f.color[1];
             t.kd[2] = f.color[2];
+            t.tex = tex;
+            t.emissive = emissive;
+            auto cornerUV = [&](int corner, int vi) {
+                int ti = (corner < (int)f.vtIndices.size()) ? f.vtIndices[(size_t)corner] : -1;
+                if (ti >= 0 && ti < (int)mesh.uvs.size()) return mesh.uvs[(size_t)ti];
+                if (vi >= 0 && vi < (int)mesh.uvs.size()) return mesh.uvs[(size_t)vi];
+                return my_homogeneous_point(0, 0, 0, 0);
+            };
+            t.uva = cornerUV(0, i0);
+            t.uvb = cornerUV(j, i1);
+            t.uvc = cornerUV(j + 1, i2);
             g_sceneTris.push_back(t);
         }
     }
+}
+
+static void buildReflectionBVH();
+
+// legacy 船场景：单个 mesh 的反射三角形
+static void buildReflectionTris(const Model3D& mesh, const Matrix4& M, const Matrix4& V) {
+    g_sceneTris.clear();
+    g_reflBVH.clear();
+    appendReflectionMesh(mesh, M, V, nullptr, Vec3{0.0f, 0.0f, 0.0f});
+}
+
+// cabin 场景：给 floor 的一次反射准备整场景三角形（视图空间，随相机每帧重建）
+static void buildCabinReflectionTris(const Matrix4& V) {
+    g_sceneTris.clear();
+    for (const auto& obj : g_scene) {
+        if (!obj.visible) continue;
+        if (obj.id == "floor" || obj.id == "grid") continue;  // 不反射地板自身/格线
+        appendReflectionMesh(obj.mesh, obj.model, V, obj.texture, obj.emissive);
+    }
+    buildReflectionBVH();
 }
 
 // Möller–Trumbore：返回最近 t、重心 u/v（三角形内 u,v>=0，u+v<=1）
@@ -1558,20 +1621,150 @@ static bool rayTriangle(const Vec3& o, const Vec3& d,
     return t > 1e-3f;
 }
 
+// 反射求交加速：包围盒层次结构（BVH，中位切分）。
+// 地板的每个反射像素都要找最近命中；1886 个三角形逐个暴力测约 0.57s/帧，
+// 这里给视图空间反射三角形建简单 AABB 树。
+static void reflectionTriBounds(int ti, Vec3& mn, Vec3& mx) {
+    const SceneTri& t = g_sceneTris[(size_t)ti];
+    mn.x = std::min(std::min(t.a.x, t.b.x), t.c.x);
+    mn.y = std::min(std::min(t.a.y, t.b.y), t.c.y);
+    mn.z = std::min(std::min(t.a.z, t.b.z), t.c.z);
+    mx.x = std::max(std::max(t.a.x, t.b.x), t.c.x);
+    mx.y = std::max(std::max(t.a.y, t.b.y), t.c.y);
+    mx.z = std::max(std::max(t.a.z, t.b.z), t.c.z);
+    mx.x = std::max(mx.x, mn.x); mx.y = std::max(mx.y, mn.y); mx.z = std::max(mx.z, mn.z);
+}
+
+static int buildReflectionBVHNode(int begin, int end) {
+    int nodeIndex = (int)g_reflBVH.size();
+    ReflectionBVHNode node;
+    node.mn = {1e30f, 1e30f, 1e30f};
+    node.mx = {-1e30f, -1e30f, -1e30f};
+    Vec3 cmn = {1e30f, 1e30f, 1e30f};
+    Vec3 cmx = {-1e30f, -1e30f, -1e30f};
+    for (int i = begin; i < end; ++i) {
+        int ti = g_reflOrder[(size_t)i];
+        const SceneTri& t = g_sceneTris[(size_t)ti];
+        Vec3 tmn, tmx;
+        reflectionTriBounds(ti, tmn, tmx);
+        node.mn.x = std::min(node.mn.x, tmn.x); node.mn.y = std::min(node.mn.y, tmn.y); node.mn.z = std::min(node.mn.z, tmn.z);
+        node.mx.x = std::max(node.mx.x, tmx.x); node.mx.y = std::max(node.mx.y, tmx.y); node.mx.z = std::max(node.mx.z, tmx.z);
+        Vec3 c = {(t.a.x + t.b.x + t.c.x) / 3.0f,
+                  (t.a.y + t.b.y + t.c.y) / 3.0f,
+                  (t.a.z + t.b.z + t.c.z) / 3.0f};
+        cmn.x = std::min(cmn.x, c.x); cmn.y = std::min(cmn.y, c.y); cmn.z = std::min(cmn.z, c.z);
+        cmx.x = std::max(cmx.x, c.x); cmx.y = std::max(cmx.y, c.y); cmx.z = std::max(cmx.z, c.z);
+    }
+    g_reflBVH.push_back(node);
+    int n = end - begin;
+    if (n <= 4) {
+        g_reflBVH[(size_t)nodeIndex].start = begin;
+        g_reflBVH[(size_t)nodeIndex].count = n;
+        return nodeIndex;
+    }
+    float ex = cmx.x - cmn.x, ey = cmx.y - cmn.y, ez = cmx.z - cmn.z;
+    int axis = 0;
+    if (ey > ex && ey >= ez) axis = 1;
+    else if (ez > ex) axis = 2;
+    auto centroidAxis = [&](int ti) {
+        const SceneTri& t = g_sceneTris[(size_t)ti];
+        if (axis == 0) return (t.a.x + t.b.x + t.c.x) / 3.0f;
+        if (axis == 1) return (t.a.y + t.b.y + t.c.y) / 3.0f;
+        return (t.a.z + t.b.z + t.c.z) / 3.0f;
+    };
+    int mid = (begin + end) / 2;
+    std::sort(g_reflOrder.begin() + begin, g_reflOrder.begin() + end,
+              [&](int a, int b) { return centroidAxis(a) < centroidAxis(b); });
+    int left = buildReflectionBVHNode(begin, mid);
+    int right = buildReflectionBVHNode(mid, end);
+    g_reflBVH[(size_t)nodeIndex].left = left;
+    g_reflBVH[(size_t)nodeIndex].right = right;
+    return nodeIndex;
+}
+
+static void buildReflectionBVH() {
+    g_reflBVH.clear();
+    g_reflOrder.clear();
+    int n = (int)g_sceneTris.size();
+    if (n <= 0) return;
+    g_reflOrder.resize((size_t)n);
+    for (int i = 0; i < n; ++i) g_reflOrder[(size_t)i] = i;
+    g_reflBVH.reserve((size_t)n);
+    buildReflectionBVHNode(0, n);
+}
+
+static bool rayBoxHit(const Vec3& o, const Vec3& d,
+                      const Vec3& mn, const Vec3& mx, float maxT) {
+    float oo[3] = {o.x, o.y, o.z};
+    float dd[3] = {d.x, d.y, d.z};
+    float lo[3] = {mn.x, mn.y, mn.z};
+    float hi[3] = {mx.x, mx.y, mx.z};
+    float tmin = 0.0f, tmax = maxT;
+    for (int a = 0; a < 3; ++a) {
+        if (std::fabs(dd[a]) < 1e-12f) {
+            if (oo[a] < lo[a] || oo[a] > hi[a]) return false;
+            continue;
+        }
+        float inv = 1.0f / dd[a];
+        float t0 = (lo[a] - oo[a]) * inv;
+        float t1 = (hi[a] - oo[a]) * inv;
+        if (t0 > t1) std::swap(t0, t1);
+        if (t0 > tmin) tmin = t0;
+        if (t1 < tmax) tmax = t1;
+        if (tmin > tmax) return false;
+    }
+    return true;
+}
+
+static int raycastReflectionBVH(const Vec3& o, const Vec3& d,
+                                float& bestT, float& bu, float& bv) {
+    if (g_reflBVH.empty()) return -1;
+    int stack[64];
+    int sp = 0;
+    stack[sp++] = 0;
+    int best = -1;
+    bestT = 1e30f;
+    bu = 0.0f; bv = 0.0f;
+    while (sp > 0) {
+        int ni = stack[--sp];
+        const ReflectionBVHNode& node = g_reflBVH[(size_t)ni];
+        if (!rayBoxHit(o, d, node.mn, node.mx, bestT)) continue;
+        if (node.count > 0) {
+            for (int i = node.start; i < node.start + node.count; ++i) {
+                int ti = g_reflOrder[(size_t)i];
+                const SceneTri& tr = g_sceneTris[(size_t)ti];
+                float t, u, v;
+                if (rayTriangle(o, d, tr.a, tr.b, tr.c, t, u, v) && t < bestT) {
+                    bestT = t; best = ti; bu = u; bv = v;
+                }
+            }
+        } else {
+            if (sp + 2 < 64) {
+                stack[sp++] = node.right;
+                stack[sp++] = node.left;
+            }
+        }
+    }
+    return best;
+}
+
+
 // 反射命中点的局部着色：两盏灯直接光，不再递归反射
 static void shadeHit(const Vec3& P, const Vec3& N, const float kd[3], float c[3]) {
     float ca[3];
-    shadeAmbient(LIGHT_IA, MAT_KA, ca);
+    shadeAmbient(g_ambientIl, MAT_KA, ca);
     for (int q = 0; q < 3; ++q) c[q] = ca[q];
 
     Vec3 Vv = vecNormalize({-P.x, -P.y, -P.z});
     Vec3 lps[2] = {g_lightPosView, g_light2PosView};
     const float* ils[2] = {g_lightIl, g_light2Il};
     for (int i = 0; i < 2; ++i) {
+        float att = lightAttenuation(P, lps[i]);
+        float ila[3] = {ils[i][0] * att, ils[i][1] * att, ils[i][2] * att};
         Vec3 L = vecNormalize(vecSub(lps[i], P));
         float cd[3], cs[3];
-        shadeDiffuse(N, L, ils[i], kd, cd);
-        shadeSpecular(N, L, Vv, ils[i], MAT_KS, MAT_SHININESS, cs);
+        shadeDiffuse(N, L, ila, kd, cd);
+        shadeSpecular(N, L, Vv, ila, MAT_KS, MAT_SHININESS, cs);
         for (int q = 0; q < 3; ++q) c[q] += cd[q] + cs[q];
     }
 }
@@ -1589,11 +1782,15 @@ static bool reflectionColor(const Vec3& P, const Vec3& N, float out[3]) {
     float bestT = 1e30f;
     int best = -1;
     float bu = 0.0f, bv = 0.0f;
-    for (int i = 0; i < (int)g_sceneTris.size(); ++i) {
-        const SceneTri& tr = g_sceneTris[(size_t)i];
-        float t, u, v;
-        if (rayTriangle(o, R, tr.a, tr.b, tr.c, t, u, v) && t < bestT) {
-            bestT = t; best = i; bu = u; bv = v;
+    if (!g_reflBVH.empty()) {
+        best = raycastReflectionBVH(o, R, bestT, bu, bv);
+    } else {
+        for (int i = 0; i < (int)g_sceneTris.size(); ++i) {
+            const SceneTri& tr = g_sceneTris[(size_t)i];
+            float t, u, v;
+            if (rayTriangle(o, R, tr.a, tr.b, tr.c, t, u, v) && t < bestT) {
+                bestT = t; best = i; bu = u; bv = v;
+            }
         }
     }
     if (best < 0) return false;
@@ -1605,7 +1802,20 @@ static bool reflectionColor(const Vec3& P, const Vec3& N, float out[3]) {
                w * tr.na.y + bu * tr.nb.y + bv * tr.nc.y,
                w * tr.na.z + bu * tr.nb.z + bv * tr.nc.z};
     Nh = vecNormalize(Nh);
-    shadeHit(H, Nh, tr.kd, out);
+    float kd[3] = {tr.kd[0], tr.kd[1], tr.kd[2]};
+    if (g_textureOn && tr.tex && tr.tex->valid()) {
+        float u = w * tr.uva.x + bu * tr.uvb.x + bv * tr.uvc.x;
+        float v = w * tr.uva.y + bu * tr.uvb.y + bv * tr.uvc.y;
+        float tc[3] = {1.0f, 1.0f, 1.0f};
+        if (g_bilinear) sampleBilinear(*tr.tex, u, v, tc);
+        else sampleNearest(*tr.tex, u, v, tc);
+        kd[0] *= tc[0]; kd[1] *= tc[1]; kd[2] *= tc[2];
+    }
+    shadeHit(H, Nh, kd, out);
+    for (int q = 0; q < 3; ++q) {
+        float emq = (q == 0) ? tr.emissive.x : (q == 1 ? tr.emissive.y : tr.emissive.z);
+        out[q] += emq * kd[q];
+    }
     return true;
 }
 
@@ -1830,7 +2040,8 @@ static void runRaytraceExperiment3() {
 static void renderMeshObject(const Model3D& mesh, const Matrix4& M, const Matrix4& V,
                              const std::vector<Plane>& frustum, bool receiveShadow,
                              const Texture* tex, bool mirror,
-                             const Vec3* emissive = nullptr) {
+                             const Vec3* emissive = nullptr, bool reflector = false,
+                             float reflectivity = 0.0f) {
     if (mesh.vertices.empty() || mesh.faces.empty()) return;
     Vec3 em = emissive ? *emissive : Vec3{0.0f, 0.0f, 0.0f};
 
@@ -1986,6 +2197,26 @@ static void renderMeshObject(const Model3D& mesh, const Matrix4& M, const Matrix
         faceCenterUV.x /= (float)n;
         faceCenterUV.y /= (float)n;
 
+        // 反射只作用于朝上的水平面（地板/桌面）：用世界空间面法向判断，
+        // 不受视角俯仰影响。
+        bool faceReflects = false;
+        if (g_cabinMode && (reflector || mirror)) {
+            if (mirror) {
+                faceReflects = true;   // 镜面玻璃：任意朝向都反射
+            } else {
+                const my_homogeneous_point& w0 = world[(size_t)face.vIndices[0]];
+                const my_homogeneous_point& w1 = world[(size_t)face.vIndices[1]];
+                const my_homogeneous_point& w2 = world[(size_t)face.vIndices[2]];
+                float e1x = w1.x - w0.x, e1y = w1.y - w0.y, e1z = w1.z - w0.z;
+                float e2x = w2.x - w0.x, e2y = w2.y - w0.y, e2z = w2.z - w0.z;
+                float fnx = e1y * e2z - e1z * e2y;
+                float fny = e1z * e2x - e1x * e2z;
+                float fnz = e1x * e2y - e1y * e2x;
+                float flen = std::sqrt(fnx * fnx + fny * fny + fnz * fnz);
+                if (flen > 1e-8f && fny > 0.7f * flen) faceReflects = true;
+            }
+        }
+
         // 统一的“某点光照”：Flat 用面中心+面法向，Gouraud 用各顶点。
         // 抽成一个 lambda，保证三种着色用的是同一套 Phong 公式，只是求值点不同。
         // uv 只在“纹理开”时使用：Kd' = Kd ⊙ T，且只乘漫反射，不乘环境光/高光。
@@ -2052,11 +2283,45 @@ static void renderMeshObject(const Model3D& mesh, const Matrix4& M, const Matrix
             addLight(g_light2PosView, g_light2Il, shadowed1);
 
             // 地面镜面：一次反射，命中颜色和本地颜色混合
-            if (mirror && g_reflectionOn) {
-                float rc[3];
-                if (reflectionColor(P, N, rc)) {
+            if (g_reflectionOn && (g_cabinMode ? faceReflects : mirror)) {
+                float rc[3] = {0.0f, 0.0f, 0.0f};
+                bool got = false;
+                bool cacheHandled = false;
+                if (g_cabinMode && g_shadeMode == 2 && !g_reflectionCache.empty()) {
+                    int sx = g_phongPixelX + WIN_W / 2;
+                    int sy = g_phongPixelY + WIN_H / 2;
+                    if (sx >= 0 && sx < WIN_W && sy >= 0 && sy < WIN_H) {
+                        int bx = sx / REFLECTION_BLOCK;
+                        int by = sy / REFLECTION_BLOCK;
+                        if (bx < g_reflectionCacheW && by < g_reflectionCacheH) {
+                            size_t ci = ((size_t)by * (size_t)g_reflectionCacheW + (size_t)bx) * 3;
+                            cacheHandled = true;
+                            float flag = g_reflectionCache[ci];
+                            if (flag >= -1.5f) {
+                                if (flag >= 0.0f) {
+                                    rc[0] = g_reflectionCache[ci + 0];
+                                    rc[1] = g_reflectionCache[ci + 1];
+                                    rc[2] = g_reflectionCache[ci + 2];
+                                    got = true;
+                                }
+                            } else {
+                                if (reflectionColor(P, N, rc)) {
+                                    g_reflectionCache[ci + 0] = rc[0];
+                                    g_reflectionCache[ci + 1] = rc[1];
+                                    g_reflectionCache[ci + 2] = rc[2];
+                                    got = true;
+                                } else {
+                                    g_reflectionCache[ci] = -1.0f;
+                                }
+                            }
+                        }
+                    }
+                }
+                if (!cacheHandled) got = reflectionColor(P, N, rc);
+                if (got) {
+                    float reflK = g_cabinMode ? reflectivity : REFLECTION_K;
                     for (int q = 0; q < 3; ++q) {
-                        c[q] = c[q] * (1.0f - REFLECTION_K) + rc[q] * REFLECTION_K;
+                        c[q] = c[q] * (1.0f - reflK) + rc[q] * reflK;
                     }
                 }
             }
@@ -2212,6 +2477,15 @@ static void renderScene() {
             : buildParallelFrustum(g_nearZ, FAR_Z, ORTHO_HALF, ORTHO_HALF);
 
     if (g_cabinMode) {
+        if (g_reflectionOn) {
+            buildCabinReflectionTris(V);
+            g_reflectionCacheW = (WIN_W + REFLECTION_BLOCK - 1) / REFLECTION_BLOCK;
+            g_reflectionCacheH = (WIN_H + REFLECTION_BLOCK - 1) / REFLECTION_BLOCK;
+            g_reflectionCache.assign((size_t)g_reflectionCacheW *
+                                     (size_t)g_reflectionCacheH * 3, -2.0f);
+        } else {
+            g_reflectionCache.clear();
+        }
         if (g_shadowOn && (g_shadowMapDirty || g_shadowMap.empty())) {
             buildSceneShadowMap(g_scene, g_lightView, g_shadowMap);
             g_shadowMap2.clear();  // cabin 只保留主灯一张阴影图
@@ -2221,7 +2495,7 @@ static void renderScene() {
             if (!obj.visible) continue;
             renderMeshObject(obj.mesh, obj.model, V, frustum,
                              obj.receiveShadow, obj.texture, obj.mirror,
-                             &obj.emissive);
+                             &obj.emissive, obj.reflector, obj.reflectivity);
         }
     } else if (g_objReady) {
         // 两个 pass：光源 pass 只写深度；相机 pass 着色时查这张深度图。
@@ -2379,6 +2653,13 @@ static void keyboard(unsigned char key, int, int) {
                 std::printf("[格子线] %s\n", (g_gridView || g_showGrid) ? "显示" : "隐藏");
             }
             g_moveKeys['g'] = true;
+            break;
+        case 'j':
+            if (!g_moveKeys['j']) {
+                g_reflectionOn = !g_reflectionOn;
+                std::printf("[地面反射] %s\n", g_reflectionOn ? "开" : "关");
+            }
+            g_moveKeys['j'] = true;
             break;
         case 'r':
             resetPlayerCamera();
@@ -2603,6 +2884,7 @@ static void printHelp() {
             "R           回到 P2 固定机位\n"
             "F           切换：自由模式 / 格点模式\n"
             "G           显示 / 隐藏地板格子线（默认隐藏）\n"
+            "J           地面一次镜面反射（课程全局光照，默认开）开关\n"
             "1-4         草稿机位 P0/P1/P2/P3（回到自由模式）\n"
             "5           草稿木牌在 O2 / O3 间切换\n"
             "X           E 实验三：CPU 主射线 + 镜面反射日志（旧镜 M / 移开 O3 命中保险箱）\n"

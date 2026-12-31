@@ -255,6 +255,10 @@ struct ScreenVertPN {
     my_homogeneous_point uv;    // 纹理坐标
 };
 
+// 当前正在着色的屏幕像素（仅供 main.cpp 的地板反射块缓存使用）
+static int g_phongPixelX = -1;
+static int g_phongPixelY = -1;
+
 template <typename Shader>
 inline void fillTrianglePhong(ScreenVertPN a, ScreenVertPN b, ScreenVertPN c,
                               Shader shade) {
@@ -307,6 +311,8 @@ inline void fillTrianglePhong(ScreenVertPN a, ScreenVertPN b, ScreenVertPN c,
 
             // N 在 shade 里单位化；这里只负责把 P/N/UV 送到片元
             float col[3] = {0.0f, 0.0f, 0.0f};
+            g_phongPixelX = x;
+            g_phongPixelY = y;
             shade(P, N, UV, col);
 
             // 显示前做一次 sRGB 编码；线性值不能直接 *255

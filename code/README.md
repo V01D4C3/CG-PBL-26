@@ -23,7 +23,7 @@ make
 - 已接入人物棋子展品：`assets/statue/statue.obj`，id `exhibit_piece`，高 0.60，位于羊皮纸西北角 `(4.10, 1.143, 3.25)`；许可 CC-BY 见根目录 `CREDITS.md`。
 - 已接入旧镜展品：`assets/mirror/mirror_glass.obj`（id `mirror`，冷色镜面，不贴锈纹理）与 `assets/mirror/mirror_frame.obj`（id `mirror_frame`，镜框/底座/支架，贴 `rusty_metal_03_diff.ppm` 生锈金属）；镜心 M=(11.0,1.80,1.70)，立在柜顶。
 - 已接入保险箱展品：`assets/safe/safetybox.obj`，id `safe`，高 1.5，放在 `(13.0, 0, 7.0)`，当前统一金属灰绿色（主题/贴图后续再调）。
-- 羊皮纸已接 2K 纸纹理（`assets/parchment.ppm`，源图 `assets/parchment/Paper005_Color.png`）和 UV；cabin 灯光/阴影基础 v1 已开启（主灯暖色、低冷色环境光、距离衰减、多物体 shadow map），光栅化反射仍关闭；灯具用现有模型自发光，不新增模型；近裁面为 0.1。
+- 羊皮纸已接 2K 纸纹理（`assets/parchment.ppm`，源图 `assets/parchment/Paper005_Color.png`）和 UV；cabin 灯光/阴影基础 v1 已开启（主灯暖色、低冷色环境光、距离衰减、多物体 shadow map），光栅化一次反射（Lesson12 全局光照；floor 0.03 / table 0.12 / mirror 0.80，`J`/`--noreflect` 开关，BVH+块缓存）默认开启；灯具用现有模型自发光，不新增模型；近裁面为 0.1。
 - 木纹 v1 + 墙灰泥：`assets/wood/floor041_color.ppm`（floor，2K）、`wood029_color.ppm`（table/plaque，1K）、`planks039_color.ppm`（cabinet/door，1K，2:1）、`paintedplaster010_color.ppm`（room 墙，1K）、`paintedplaster015_color.ppm`（ceiling，1K）；UV 由 `assignBoxUVs()` 生成，细节见 AGENTS。`WoodFloor051` 备用未加载。
 - E 实验三 CPU 光追已接入：`./main --headless --raytrace --out screenshots/e3_o3on.ppm`，或在窗口中按 `X`；报告见 `E实验三_光追反射日志.md`（含修复记录和 E 待办）。
 - 按 `F` 在自由模式和格点模式之间切换。
@@ -52,6 +52,7 @@ make
 - 鼠标左键拖动：自由模式转动 yaw 和 pitch（转向由鼠标控制）
 - `F`：切换自由模式 / 格点模式
 - `G`：显示 / 隐藏地板格子线（默认隐藏；`--gridview` 时强制显示）
+- `J`：开 / 关地面+桌面一次反射（Lesson12 全局光照，默认开；`--noreflect` 启动时关闭）
 - `R`：回到 P2
 - `1`–`4`：草稿机位 P0–P3（会回到自由模式）
 - `5`：草稿木牌在 O2 / O3 间切换
